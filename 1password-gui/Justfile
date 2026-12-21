@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export name := "1password-gui"
+export target_image := "ghcr.io/ublue-os/bazzite:stable"
+export version := "8.12.50"
+export revision := "1"
+export rpm_file := "1password-" + version + ".ARCH.rpm"
+export sha256_x86_64 := "bf93eff57d1c285db856d728f052290dc922c52b7dbb702512c84c4410355177"
+export sha256_aarch64 := ""
+
+# The installer and verifier use the same set of public entry points.
+export app_commands := "1password 1Password-BrowserSupport 1Password-Crash-Handler 1password-mcp op-ssh-sign"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    app="${root}/usr/lib/1Password"
+
+    # Keep the payload under /usr so it can be merged by systemd-sysext.
+    install -d "$root/usr/lib" "$root/usr/bin"
+    mv "$root/opt/1Password" "$app"
+    rmdir "$root/opt"
+
+    # Changing owners clears special mode bits, so set modes afterward.
+    chown 0:1936 "$app/1Password-BrowserSupport"
+    chmod 2755 "$app/1Password-BrowserSupport"
+    chown 0:1938 "$app/1password-mcp" "$app/pam-mcp"
+    chmod 2755 "$app/1password-mcp" "$app/pam-mcp"
+    chown 0:0 "$app/chrome-sandbox"
+    chmod 4755 "$app/chrome-sandbox"
+
+    read -r -a commands <<< "${app_commands}"
+    for helper in "${commands[@]}"; do
+        test -x "$app/$helper"
+        ln -s "/usr/lib/1Password/$helper" "$root/usr/bin/$helper"
+    done
+    ln -s 1password-mcp "$app/onepassword-mcp"
+    sed -i 's|^Exec=/opt/1Password/1password |Exec=/usr/bin/1password |' \
+        "$root"/usr/share/applications/*.desktop
+
+    # tmpfiles copies the vendor default only if no local config exists.
+    install -Dm0644 "$app/resources/custom_allowed_browsers" \
+        "$root/usr/share/factory/etc/1password/custom_allowed_browsers"
+
+    # The vendor interpolates local user names here. Use the same fixed
+    # group owner as Snosi instead of baking builder accounts into policy.
+    policy_name=com.1password.1Password.policy
+    policy_dir="${root}/usr/share/polkit-1/actions"
+    install -d "${policy_dir}"
+    sed "s/\${POLICY_OWNERS}/unix-group:onepassword/g" "${app}/${policy_name}.tpl" \
+        > "${policy_dir}/${policy_name}"
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    app="${root}/usr/lib/1Password"
+
+    just check-file "$app/1Password-BrowserSupport" 0:1936:2755
+    just check-file "$app/1password-mcp" 0:1938:2755
+    just check-file "$app/pam-mcp" 0:1938:2755
+    just check-file "$app/chrome-sandbox" 0:0:4755
+    just check-file "$root/usr/share/factory/etc/1password/custom_allowed_browsers" 0:0:644
+    just check-file "$root/usr/share/polkit-1/actions/com.1password.1Password.policy" 0:0:644
+    just check-file "$root/usr/lib/tmpfiles.d/1password-gui.conf" 0:0:644
+    grep -Fxq 'g onepassword 1936' "$root/usr/lib/sysusers.d/1password-gui.conf"
+    grep -Fxq 'g onepassword-mcp 1938' "$root/usr/lib/sysusers.d/1password-gui.conf"
+    grep -Fxq 'Exec=/usr/bin/1password %U' \
+        "$root/usr/share/applications/com.onepassword.OnePassword.desktop"
+
+    read -r -a commands <<< "${app_commands}"
+    for helper in "${commands[@]}"; do
+        just check-link "$root/usr/bin/$helper" "/usr/lib/1Password/$helper"
+    done
+    just check-link "$app/onepassword-mcp" 1password-mcp

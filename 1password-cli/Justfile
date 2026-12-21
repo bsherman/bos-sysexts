@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export name := "1password-cli"
+export target_image := "ghcr.io/ublue-os/ucore-minimal:lts"
+export version := "2.44.0"
+export revision := "1"
+export rpm_file := name + "-" + version + "-1.ARCH.rpm"
+export sha256_x86_64 := "6311b5b1380348325ea3296e60d70efa248649ac920b4a9df261674ff6f5680e"
+export sha256_aarch64 := "a8ad04ad0b62182e6fbaaf34e2867ca8a34b8f0f8d0da0361e0cafd31853398d"
+
+import '../sysext.just'
+
+# Match the RPM's setgid setup using the GID assigned by sysusers.
+[private]
+install-package root:
+    @chown 0:1937 "$1/usr/bin/op"
+    @chmod 2755 "$1/usr/bin/op"
+
+[private]
+check-package root:
+    @just check-file "$1/usr/bin/op" 0:1937:2755
+    @grep -Fxq 'g onepassword-cli 1937' "$1/usr/lib/sysusers.d/1password-cli.conf"
