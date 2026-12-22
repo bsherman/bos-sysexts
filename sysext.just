@@ -4,10 +4,12 @@
 # sysext.just (MIT).
 
 set positional-arguments
+set allow-duplicate-recipes
 
 export LC_ALL := "C"
 export output_dir := justfile_directory() / "../dist"
 export contexts_dir := "etc/selinux/targeted/contexts/files"
+ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-minimal-lts")
 
 # Build and verify an image for the selected architecture.
 build arch=`uname -m` base_id="":
@@ -16,7 +18,7 @@ build arch=`uname -m` base_id="":
 
     architecture=$1
     reference_image_id=$2
-    rpm_checksum="$(just rpm-checksum "${architecture}")"
+    input_digest="$(just package-input-digest "${architecture}")"
 
     if [[ $EUID != 0 ]]; then
         printf 'Run with sudo or podman unshare\n' >&2
@@ -36,12 +38,7 @@ build arch=`uname -m` base_id="":
     work=$(mktemp -d)
     trap cleanup EXIT
     rootfs="${work}/rootfs"
-    rpm_path="${work}/package.rpm"
-
     mkdir "${rootfs}"
-    just download-rpm "${architecture}" "${rpm_checksum}" "${rpm_path}"
-    just stage-rpm "${rpm_path}" "${rootfs}"
-    just install-package "${rootfs}"
 
     # CI passes the image it inspected so a moving tag can't change the build.
     if [[ -z "${reference_image_id}" ]]; then
@@ -53,6 +50,9 @@ build arch=`uname -m` base_id="":
     reference_root="$(podman mount "${container}")"
     target_info="$(just target-info "${architecture}" "${reference_root}")"
     read -r fedora_version image_arch <<< "${target_info}"
+    just stage-packages "${architecture}" "${fedora_version}" "${input_digest}" \
+        "${rootfs}" "${reference_root}" "${work}"
+    just install-package "${rootfs}"
 
     # systemd-sysext uses these fields to decide whether to merge the image.
     metadata_dir="${rootfs}/usr/lib/extension-release.d"
@@ -60,11 +60,19 @@ build arch=`uname -m` base_id="":
     printf '%s\n' 'ID=_any' \
         "VERSION_ID=${fedora_version}" "ARCHITECTURE=${image_arch}" \
         > "${metadata_dir}/extension-release.${name}"
+    if [[ -d "${rootfs}/usr/lib/systemd/system" ]]; then
+        printf '%s\n' 'EXTENSION_RELOAD_MANAGER=1' >> "${metadata_dir}/extension-release.${name}"
+    fi
     just check-tree "${rootfs}" "${reference_root}" "${work}/paths"
 
     image="${work}/${name}-${version}.r${revision}-${fedora_version}-${image_arch}.raw"
     just build-erofs "${rootfs}" "${reference_root}" "${image}"
     just verify "${image}"
+    if [[ "${architecture}" == "$(uname -m)" ]]; then
+        just check-runtime "${rootfs}" "${reference_root}"
+    else
+        printf 'Skipping runtime checks for non-native architecture %s\n' "${architecture}" >&2
+    fi
 
     mkdir -p "$output_dir"
     output="$output_dir/${image##*/}"
@@ -75,8 +83,15 @@ build arch=`uname -m` base_id="":
     printf '%s\n' "$output"
 
 [private]
-rpm-checksum arch:
+package-input-digest arch:
     #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ ${locked_rpms:-} == yes ]]; then
+        digest="$(sha256sum "packages.$1.lock")"
+        printf '%s\n' "${digest%% *}"
+        exit 0
+    fi
+
     case "$1" in
         x86_64)
             rpm_checksum=${sha256_x86_64}
@@ -148,7 +163,7 @@ build-inputs arch=`uname -m`:
     set -euo pipefail
 
     architecture=$1
-    rpm_checksum="$(just rpm-checksum "${architecture}")"
+    input_digest="$(just package-input-digest "${architecture}")"
     reference_image_id="$(just pull-reference "${architecture}")"
     container="$(podman create "${reference_image_id}" true)"
     trap 'podman rm --force "$container" >/dev/null' EXIT
@@ -161,7 +176,9 @@ build-inputs arch=`uname -m`:
     # Hash the package recipe and overlay without depending on checkout mtimes.
     recipe_hashes="$(sha256sum Justfile ../sysext.just)"
     overlay_hash="$(
-        tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - usr |
+        if [[ -d usr ]]; then
+            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - usr
+        fi |
             sha256sum
     )"
 
@@ -180,7 +197,7 @@ build-inputs arch=`uname -m`:
     )
 
     fingerprint="$(
-        printf '%s\n' "${artifact}" "${rpm_checksum}" "${recipe_hashes}" \
+        printf '%s\n' "${artifact}" "${input_digest}" "${recipe_hashes}" \
             "${overlay_hash}" "${policy_hashes}" | sha256sum
     )"
 
@@ -190,31 +207,153 @@ build-inputs arch=`uname -m`:
         "${reference_image_id}" "${artifact}" "${fingerprint%% *}"
 
 [private]
-download-rpm arch sha256 rpm:
+stage-packages arch fedora_version digest rootfs base work:
     #!/usr/bin/env bash
     set -euo pipefail
     architecture=$1
-    rpm_checksum=$2
-    rpm_path=$3
-    rpm_directory="https://downloads.1password.com/linux/rpm/stable/${architecture}"
+    fedora_version=$2
+    input_digest=$3
+    rootfs=$4
+    reference_root=$5
+    work=$6
 
-    curl --fail --silent --show-error --location --retry 3 \
-        --output "${rpm_path}" "${rpm_directory}/${rpm_file//ARCH/${architecture}}"
-    printf '%s  %s\n' "${rpm_checksum}" "${rpm_path}" | sha256sum --check
+    if [[ ${locked_rpms:-} == yes ]]; then
+        lock="packages.${architecture}.lock"
+        just download-locked-rpms "$lock" "$fedora_version" "${work}/rpms"
+        just stage-locked-rpms "$architecture" "$rootfs" "$reference_root" "${work}/rpms"
+    else
+        filename=${rpm_file//ARCH/$architecture}
+        rpm_path="$work/package.rpm"
+        just download-rpm "$rpm_base_url/$architecture/$filename" "$input_digest" "$rpm_path"
+        just stage-rpm "$rpm_path" "$rootfs"
+    fi
+
+    if [[ -d usr ]]; then
+        cp -R usr "${rootfs}/"
+    fi
+
+[private]
+download-locked-rpms lock fedora_version destination:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lock=$1
+    fedora_version=$2
+    destination=$3
+
+    read -r header < "$lock"
+    if [[ "$header" != "# Fedora $fedora_version" ]]; then
+        printf '%s does not match Fedora %s\n' "$lock" "$fedora_version" >&2
+        exit 1
+    fi
+
+    mkdir "$destination"
+    while read -r checksum url || [[ -n "$checksum$url" ]]; do
+        filename=${url##*/}
+        if [[ ! "$checksum" =~ ^[a-f0-9]{64}$ ||
+              "$url" != https://*/* ||
+              ! "$filename" =~ ^[A-Za-z0-9._+~-]+\.rpm$ ]]; then
+            printf 'Invalid RPM lock entry in %s: %s %s\n' "$lock" "$checksum" "$url" >&2
+            exit 1
+        fi
+        if [[ -e "$destination/$filename" ]]; then
+            printf 'Duplicate RPM filename in %s: %s\n' "$lock" "$filename" >&2
+            exit 1
+        fi
+        just download-rpm "$url" "$checksum" "$destination/$filename"
+    done < <(tail -n +2 "$lock")
+
+[private]
+stage-locked-rpms arch rootfs base rpm_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    architecture=$1
+    rootfs=$2
+    reference_root=$3
+    rpms=("$4"/*.rpm)
+
+    # Check all dependencies together against the reference RPM database.
+    # --test leaves the reference unchanged and runs no package scriptlets.
+    rpm --root "$reference_root" --dbpath /usr/share/rpm \
+        -U --test --noscripts --notriggers --replacepkgs --nosignature --ignorearch \
+        "${rpms[@]}"
+    for rpm_path in "${rpms[@]}"; do
+        just check-rpm-payload "$rpm_path" "$architecture"
+        just stage-rpm "$rpm_path" "$rootfs"
+    done
+
+    # Use direct links so both developer images agree without /etc/alternatives.
+    if [[ -x "$rootfs/usr/bin/ld.bfd" ]]; then
+        ln -sfn ld.bfd "$rootfs/usr/bin/ld"
+    fi
+    if [[ -x "$rootfs/usr/bin/soelim.groff" ]]; then
+        ln -sfn soelim.groff "$rootfs/usr/bin/soelim"
+    fi
+
+[private]
+check-rpm-payload rpm architecture:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rpm_path=$1
+    architecture=$2
+
+    rpm_arch="$(rpm -qp --nosignature --qf '%{ARCH}' "$rpm_path")"
+    if [[ "$rpm_arch" != "$architecture" && "$rpm_arch" != noarch ]]; then
+        printf 'Unexpected RPM architecture %s: %s\n' "$rpm_arch" "$rpm_path" >&2
+        exit 1
+    fi
+
+    # cpio cannot restore file capabilities or named ownership. Check paths
+    # that may be shipped, including /lib or /opt files relocated under /usr.
+    rpm -qp --nosignature \
+        --qf '[%{FILENAMES}\t%{FILEUSERNAME}\t%{FILEGROUPNAME}\t%{FILECAPS}\n]' "$rpm_path" |
+        while IFS=$'\t' read -r path owner group capabilities; do
+            case "$path" in
+                /usr/* | /bin/* | /sbin/* | /lib/* | /lib64/* | /opt/*) ;;
+                *) continue ;;
+            esac
+            if [[ "$owner" != root || "$group" != root ||
+                  ( -n "$capabilities" && "$capabilities" != "(none)" ) ]]; then
+                printf 'Unsupported RPM file metadata: %s %s:%s %s\n' \
+                    "$path" "$owner" "$group" "$capabilities" >&2
+                exit 1
+            fi
+        done
+
+[private]
+download-rpm url checksum output:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    curl --fail --silent --show-error --location --retry 3 --output "$3" "$1"
+    printf '%s  %s\n' "$2" "$3" | sha256sum --check --quiet
 
 [private]
 stage-rpm rpm rootfs:
     #!/usr/bin/env bash
     set -euo pipefail
-    rpm_path=$1
-    rootfs=$2
-
+    cd "$2"
     # Extract only the payload. The package recipe handles required scriptlets.
-    (
-        cd "${rootfs}"
-        rpm2cpio "${rpm_path}" | cpio -id --quiet --no-absolute-filenames
-    )
-    cp -R usr "${rootfs}/"
+    rpm2cpio "$1" | cpio -idu --quiet --no-absolute-filenames
+
+[private]
+check-runtime rootfs base:
+    @true
+
+# Test programs with the reference image's interpreter, libraries and files.
+# The reference root is a disposable Podman container, not the build host.
+[private]
+run-with-reference rootfs base script:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cp -a "$1/usr/." "$2/usr/"
+    # Valgrind needs procfs, and Ninja opens /dev/null when spawning commands.
+    # Keep both mounts scoped to the smoke check.
+    unshare --mount --propagation private bash -euc '
+        mount --rbind /proc "$1/proc"
+        touch "$1/dev/null"
+        mount --bind /dev/null "$1/dev/null"
+        env -i PATH=/usr/bin:/usr/sbin HOME=/root LC_ALL=C \
+            chroot "$1" /usr/bin/bash -euc "$2"
+    ' -- "$2" "$3"
 
 [private]
 check-tree rootfs base paths:
@@ -223,9 +362,16 @@ check-tree rootfs base paths:
     rootfs=$1
     reference_root=$2
     paths_file=$3
+    allowed_paths="${paths_file}.allowed"
+    : > "$allowed_paths"
+    if [[ -n ${replaces_rpm:-} ]] &&
+        rpm --dbpath "${reference_root}/usr/share/rpm" -q "${replaces_rpm}" >/dev/null; then
+        rpm --dbpath "${reference_root}/usr/share/rpm" -ql "${replaces_rpm}" |
+            sed -e 's|^/lib/|/usr/lib/|' -e 's|^/usr/sbin/|/usr/bin/|' > "$allowed_paths"
+    fi
 
     unexpected_path="$(find "${rootfs}" -mindepth 1 -maxdepth 1 ! -name usr -print -quit)"
-    if [[ -n "${unexpected_path}" || -e "${rootfs}/usr/sbin" ]]; then
+    if [[ -n "${unexpected_path}" || -e "${rootfs}/usr/sbin" || -L "${rootfs}/usr/sbin" ]]; then
         printf 'Unexpected path in sysext staging tree: %s\n' \
             "${unexpected_path:-/usr/sbin}" >&2
         exit 1
@@ -245,6 +391,11 @@ check-tree rootfs base paths:
         # or symlink from the reference image.
         if [[ -d "${reference_path}" && ! -L "${reference_path}" &&
               -d "${staged_path}" && ! -L "${staged_path}" ]]; then
+            continue
+        fi
+
+        if [[ ! -d "${staged_path}" && ! -d "${reference_path}" ]] &&
+            grep -Fxq "/${relative_path}" "$allowed_paths"; then
             continue
         fi
 
@@ -295,6 +446,9 @@ verify image:
     grep -Fxq 'ID=_any' "${metadata}"
     grep -Fxq "VERSION_ID=${BASH_REMATCH[1]}" "$metadata"
     grep -Fxq "ARCHITECTURE=${BASH_REMATCH[2]}" "$metadata"
+    if [[ -d "${work}/usr/lib/systemd/system" ]]; then
+        grep -Fxq 'EXTENSION_RELOAD_MANAGER=1' "$metadata"
+    fi
 
 [private]
 check-file file expected:

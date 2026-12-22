@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export name := "dev"
+export target_image := ucore_reference
+export version := "2026.12.22"
+export revision := "1"
+export locked_rpms := "yes"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$1
+    # Recreate the native ccache wrappers normally set up by RPM scriptlets.
+    for compiler in cc c++ gcc g++; do
+        test -x "$root/usr/bin/$compiler"
+        ln -sfn "../../bin/ccache" "$root/usr/lib64/ccache/$compiler"
+    done
+    # These are optional upstream system-wide defaults and cache directories.
+    rm -rf -- "$root/etc" "$root/var"
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$1
+    for command in gcc g++ ld.bfd make cmake ninja autoconf automake libtool \
+        bison flex ccache patch pip3 virtualenv; do
+        test -x "$root/usr/bin/$command" || { printf 'Missing %s\n' "$command" >&2; exit 1; }
+    done
+    just check-link "$root/usr/bin/ld" ld.bfd
+    just check-link "$root/usr/lib64/ccache/gcc" ../../bin/ccache
+
+[private]
+check-runtime rootfs base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just run-with-reference "$1" "$2" '
+        work=$(mktemp -d /tmp/dev-test.XXXXXXXX)
+        cd "$work"
+        printf "#include <stdio.h>\nint main(void) { puts(\"ok\"); return 0; }\n" > main.c
+        printf "cmake_minimum_required(VERSION 3.10)\nproject(smoke C CXX)\nadd_executable(smoke main.c)\n" > CMakeLists.txt
+        cmake -S . -B build -G Ninja
+        cmake --build build
+        test "$(./build/smoke)" = ok
+        printf "#include <iostream>\nint main() { std::cout << \"ok\"; }\n" > main.cc
+        CCACHE_DIR="$work/cache" ccache g++ main.cc -o smoke-cxx
+        test "$(./smoke-cxx)" = ok
+        autoconf --version >/dev/null
+        python3 -m virtualenv --no-download venv
+        ./venv/bin/python -m pip --version
+    '
