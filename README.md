@@ -7,10 +7,19 @@ pinned upstream RPMs as EROFS `.raw` images.
 | --- | --- | --- | --- |
 | `1password-cli` | uCore and Bazzite | `ghcr.io/ublue-os/ucore-minimal:lts` | x86_64, aarch64 |
 | `1password-gui` | Bazzite | `ghcr.io/ublue-os/bazzite:stable` | x86_64 |
+| `dev` | bOS uCore minimal | `ghcr.io/bsherman/bos:ucore-minimal-lts` | x86_64, aarch64 |
+| `debug` | bOS uCore minimal | `ghcr.io/bsherman/bos:ucore-minimal-lts` | x86_64, aarch64 |
+| `tailscale` | bOS uCore minimal | `ghcr.io/bsherman/bos:ucore-minimal-lts` | x86_64, aarch64 |
 
 Bazzite is currently tested on x86_64 only. The CLI can be used on Bazzite
 when its Fedora release matches the CLI image. Browser integration requires
 the appropriate native messaging setup for your browser.
+
+`dev` provides GCC and G++, Make, CMake, Ninja, Autotools, ccache and
+Python packaging tools. `debug` provides GDB, strace, ltrace, perf,
+Valgrind and elfutils. They can be installed together or independently.
+The initial Fedora 45 locks are for the minimal image. In particular,
+`dev`'s `glibc-devel` must match the glibc in the base image.
 
 ## Build and install locally
 
@@ -21,11 +30,14 @@ ownership changes and EROFS creation run in the same namespace.
 ```sh
 podman unshare just build 1password-cli
 podman unshare just build 1password-gui
+podman unshare just build dev
+podman unshare just build debug
+podman unshare just build tailscale
 ```
 
 Use `just targets` for supported builds. `just build 1password-cli aarch64`
 selects the ARM RPM and reference image. You can also run `podman unshare just
-build` from inside either extension directory. Builds verify the finished image
+build` from inside an extension directory. Builds verify the finished image
 and write it to `dist/` at the repo root. Run `podman unshare just verify <name>
 <image>` from the root to repeat those checks.
 
@@ -36,13 +48,28 @@ boot. For a live merge or on an upstream host without that service, run
 `systemd-sysusers` and `systemd-tmpfiles --create` after the merge and before
 using the extension.
 
+The Tailscale extension starts `tailscaled.service` on boot. It copies the
+vendor `/etc/default/tailscaled` only if the file is absent, and uses the
+existing state in `/var/lib/tailscale`. Its vendor files can overlap the
+baked-in `tailscale` RPM so you can stage it before moving to a base that
+omits that package. Test the move on a host you can reach without Tailscale.
+
 ## CI and publishing with updex
 
 Pushes, PRs, and manual runs build all supported targets. The daily scheduled
-run checks the pinned RPM, packaging files, Fedora release, and SELinux file
+run checks the pinned RPMs, packaging files, Fedora release, and SELinux file
 contexts for each target. It skips a matching verified build when the image
 is already published. CI caches only a verification receipt, and RPM updates
 still require a recipe change.
+
+For `dev`, `debug` and `tailscale`, `packages.<arch>.lock` records the Fedora
+release and each RPM's SHA-256 and HTTPS URL. Resolve the developer and debug
+RPMs against the minimal image's RPM database with weak dependencies off
+and base packages excluded from the transaction. Use Fedora's updates archive
+when a dependency must match the base. Verify RPM signatures before updating
+the locks, and run `just check-rpm-locks` to compare shared packages. Bump the
+recipe version or revision when changing the payload. Set
+`UCORE_REFERENCE_IMAGE` to build against a different uCore minimal image.
 
 Successful builds on `main` publish automatically. Pull requests build and
 verify the images without publishing them.

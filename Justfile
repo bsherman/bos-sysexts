@@ -10,7 +10,13 @@ targets:
     @printf '%s\n' \
         '1password-cli x86_64' \
         '1password-cli aarch64' \
-        '1password-gui x86_64'
+        '1password-gui x86_64' \
+        'dev x86_64' \
+        'dev aarch64' \
+        'debug x86_64' \
+        'debug aarch64' \
+        'tailscale x86_64' \
+        'tailscale aarch64'
 
 # Generate the GitHub Actions matrix from the supported targets.
 ci-matrix:
@@ -40,6 +46,35 @@ ci-matrix:
             --arg runner "${runner}" \
             '{name: $name, arch: $arch, runner: $runner}'
     done <<< "${targets}" | jq -cs '{include: .}'
+
+# Two extensions that share a Fedora RPM must ship the same build of it.
+check-rpm-locks:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    declare -A checksum_by_package=() lock_by_package=()
+    for lock in */packages.*.lock; do
+        # Each lock is named packages.<architecture>.lock.
+        architecture=${lock##*/packages.}
+        architecture=${architecture%.lock}
+
+        while read -r checksum url || [[ -n "$checksum$url" ]]; do
+            # A Fedora RPM is named <package>-<version>-<release>.<arch>.rpm.
+            # Strip the last two dash-separated parts to get the package name.
+            filename=${url##*/}
+            package=${filename%-*-*}
+            key="$architecture/$package"
+
+            previous_checksum=${checksum_by_package[$key]:-}
+            if [[ -n "$previous_checksum" && "$previous_checksum" != "$checksum" ]]; then
+                printf '%s is pinned to different RPMs in %s and %s\n' \
+                    "$key" "${lock_by_package[$key]}" "$lock" >&2
+                exit 1
+            fi
+            checksum_by_package[$key]=$checksum
+            lock_by_package[$key]=$lock
+        done < <(tail -n +2 "$lock")
+    done
 
 # Build and verify one extension for the selected architecture.
 build name arch=`uname -m` base_id="":
@@ -132,12 +167,9 @@ build-needed extension artifact receipt cache_hit="false":
 [private]
 extension-justfile name:
     #!/usr/bin/env bash
-    case "$1" in
-        1password-cli | 1password-gui)
-            printf '%s/Justfile\n' "$1"
-            ;;
-        *)
-            printf 'Unknown extension: %s\n' "$1" >&2
-            exit 1
-            ;;
-    esac
+    set -euo pipefail
+    if ! just targets | cut -d ' ' -f 1 | grep -Fx -- "$1" >/dev/null; then
+        printf 'Unknown extension: %s\n' "$1" >&2
+        exit 1
+    fi
+    printf '%s/Justfile\n' "$1"

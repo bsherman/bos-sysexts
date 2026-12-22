@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export name := "tailscale"
+export target_image := ucore_reference
+export version := "1.106.6"
+export revision := "1"
+export locked_rpms := "yes"
+# Allow bOS to stage the sysext before a later base drops the RPM.
+export replaces_rpm := "tailscale"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$1
+    units="$root/usr/lib/systemd/system"
+    install -d "$units"
+    mv "$root"/lib/systemd/system/tailscale* "$units/"
+    rmdir "$root/lib/systemd/system" "$root/lib/systemd" "$root/lib"
+    mv "$root/usr/sbin/tailscaled" "$root/usr/bin/"
+    rmdir "$root/usr/sbin"
+    sed -i 's|/usr/sbin/tailscaled|/usr/bin/tailscaled|g' "$units/tailscaled.service"
+    install -Dm0644 "$root/etc/default/tailscaled" "$root/usr/share/factory/etc/default/tailscaled"
+    rm -- "$root/etc/default/tailscaled"
+    rmdir "$root/etc/default" "$root/etc" "$root/var/cache/tailscale" "$root/var/cache" "$root/var"
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$1
+    units="$root/usr/lib/systemd/system"
+    just check-file "$root/usr/bin/tailscale" 0:0:755
+    just check-file "$root/usr/bin/tailscaled" 0:0:755
+    just check-file "$units/tailscale-online.target" 0:0:644
+    just check-file "$units/tailscale-wait-online.service" 0:0:644
+    grep -q '^ExecStart=/usr/bin/tailscaled ' "$units/tailscaled.service"
+    grep -Fxq 'EnvironmentFile=/etc/default/tailscaled' "$units/tailscaled.service"
+    grep -Fxq 'Upholds=tailscaled.service' "$units/multi-user.target.d/10-tailscale.conf"
+    just check-file "$root/usr/share/factory/etc/default/tailscaled" 0:0:644
+    just check-file "$root/usr/lib/tmpfiles.d/tailscale.conf" 0:0:644
+
+[private]
+check-runtime rootfs base:
+    @just run-with-reference "$1" "$2" 'tailscale version; tailscaled --version'
