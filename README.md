@@ -10,6 +10,8 @@ pinned upstream RPMs as EROFS `.raw` images.
 | `dev` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `debug` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `tailscale` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `snapraid` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `mergerfs` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 
 Bazzite is currently tested on x86_64 only. The CLI can be used on Bazzite
 when its Fedora release matches the CLI image. Browser integration requires
@@ -33,6 +35,8 @@ podman unshare just build 1password-gui
 podman unshare just build dev
 podman unshare just build debug
 podman unshare just build tailscale
+podman unshare just build snapraid
+podman unshare just build mergerfs
 ```
 
 Use `just targets` for supported builds. `just build 1password-cli aarch64`
@@ -54,6 +58,10 @@ existing state in `/var/lib/tailscale`. Its vendor files can overlap the
 baked-in `tailscale` RPM so you can stage it before moving to a base that
 omits that package. Test the move on a host you can reach without Tailscale.
 
+`snapraid` and `mergerfs` are independent. They ship the tools and do not
+configure disks, mounts, or timers. The mergerfs RPM comes from the same
+upstream release used by uCore; verify it against the upstream asset digest.
+
 ## CI and publishing with updex
 
 Pushes, PRs, and manual runs build all supported targets. The daily scheduled
@@ -62,8 +70,8 @@ contexts for each target. It skips a matching verified build when the image
 is already published. CI caches only a verification receipt, and RPM updates
 still require a recipe change.
 
-For `dev`, `debug` and `tailscale`, `packages.<arch>.lock` records the Fedora
-release and each RPM's SHA-256 and HTTPS URL. Resolve the developer and debug
+For extensions built from locked RPMs, `packages.<arch>.lock` records the
+Fedora release and each RPM's SHA-256 and HTTPS URL. Resolve the developer and debug
 RPMs against nano's RPM database with weak dependencies off
 and base packages excluded from the transaction. Use Fedora's updates archive
 when a dependency must match the base. Verify RPM signatures before updating
