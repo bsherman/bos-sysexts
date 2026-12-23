@@ -59,12 +59,19 @@ ci-matrix:
         })'
 
 # Two extensions that share a Fedora RPM must ship the same build of it.
-check-rpm-locks:
+check-rpm-locks extension="":
     #!/usr/bin/env bash
     set -euo pipefail
+    shopt -s nullglob
 
+    extension=$1
+    locks=(*/packages.*.lock)
+    if [[ -n $extension ]]; then
+        # Record this extension's packages first, then compare the other locks.
+        locks=("$extension"/packages.*.lock "${locks[@]}")
+    fi
     declare -A checksum_by_package=() lock_by_package=()
-    for lock in */packages.*.lock; do
+    for lock in "${locks[@]}"; do
         # Each lock is named packages.<architecture>.lock.
         architecture=${lock##*/packages.}
         architecture=${architecture%.lock}
@@ -81,6 +88,9 @@ check-rpm-locks:
                 printf '%s is pinned to different RPMs in %s and %s\n' \
                     "$key" "${lock_by_package[$key]}" "$lock" >&2
                 exit 1
+            fi
+            if [[ -n $extension && ${lock%%/*} != "$extension" ]]; then
+                continue
             fi
             checksum_by_package[$key]=$checksum
             lock_by_package[$key]=$lock
@@ -135,7 +145,6 @@ publish name images_dir:
 
     name=$1
     images_dir=$2
-    image_pattern="^$name-$RELEASE_VERSION_PATTERN$IMAGE_TARGET_PATTERN"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
 
@@ -145,7 +154,9 @@ publish name images_dir:
     assets=$(just release-assets "$release_id")
 
     # Check every architecture before touching the release.
-    new_images=$(just release-builds "$name" "$images_dir" "$assets")
+    just release-images "$name" <<< "$assets" > "$work/candidates"
+    just release-builds "$name" "$images_dir" "$assets" >> "$work/candidates"
+    just images-to-keep "$work/candidates" > "$work/planned"
 
     if [[ -z $release_id ]]; then
         gh release create "$name" --repo "$GITHUB_REPOSITORY" --draft --latest=false \
@@ -154,29 +165,26 @@ publish name images_dir:
         : "${release_id:?Could not find the draft release}"
     fi
 
-    while IFS= read -r filename; do
-        [[ -n $filename ]] || continue
+    # An old rerun must not upload images that would immediately be pruned.
+    while read -r _checksum filename; do
         published=$(just asset-digest "$filename" <<< "$assets")
-        # GitHub can leave an empty starter asset after a failed upload.
+        # GitHub can leave an empty asset after a failed upload.
         if [[ $published == starter ]]; then
             gh release delete-asset "$name" "$filename" --repo "$GITHUB_REPOSITORY" --yes
         fi
-        gh release upload "$name" "$images_dir/$filename" --repo "$GITHUB_REPOSITORY"
-    done <<< "$new_images"
+        if [[ -z $published || $published == starter ]]; then
+            gh release upload "$name" "$images_dir/$filename" --repo "$GITHUB_REPOSITORY"
+        fi
+    done < "$work/planned"
 
     # Generate the manifest from GitHub's completed assets and their digests.
     assets=$(just release-assets "$release_id")
-    missing=$(just release-builds "$name" "$images_dir" "$assets")
-    if [[ -n $missing ]]; then
-        printf 'GitHub does not list every verified image for %s\n' "$name" >&2
+    just release-images "$name" <<< "$assets" > "$work/published-images"
+    just images-to-keep "$work/published-images" > "$work/SHA256SUMS"
+    if ! cmp -s "$work/planned" "$work/SHA256SUMS"; then
+        printf 'Release images for %s do not match the publish plan\n' "$name" >&2
         exit 1
     fi
-    while IFS=$'\t' read -r filename digest; do
-        if [[ $filename =~ $image_pattern && $digest != starter ]]; then
-            printf '%s\t%s\n' "$filename" "$digest"
-        fi
-    done <<< "$assets" > "$work/published-images"
-    just images-to-keep "$work/published-images" > "$work/SHA256SUMS"
 
     # Always check the metadata, even when no images needed uploading.
     for filename in "$name.conf" SHA256SUMS; do
@@ -199,6 +207,18 @@ publish name images_dir:
     if [[ $draft == true ]]; then
         gh release edit "$name" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
     fi
+
+[private]
+release-images name:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    image_pattern="^$1-$RELEASE_VERSION_PATTERN$IMAGE_TARGET_PATTERN"
+    while IFS=$'\t' read -r filename digest; do
+        if [[ $filename =~ $image_pattern && $digest != starter ]]; then
+            printf '%s\t%s\n' "$filename" "$digest"
+        fi
+    done
 
 # Require a checksum from every build; list images missing from the release.
 [private]
@@ -231,7 +251,7 @@ release-builds name images_dir assets:
             '' | starter)
                 (cd "$images_dir" &&
                     printf '%s  %s\n' "$checksum" "$filename" | sha256sum --check --quiet)
-                printf '%s\n' "$filename"
+                printf '%s\tsha256:%s\n' "$filename" "$checksum"
                 ;;
             *)
                 printf '%s does not match the verified build checksum\n' "$filename" >&2

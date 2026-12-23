@@ -36,7 +36,9 @@ jobs:
         env:
           EXTENSION: ${{ inputs.name }}
           ARCH: ${{ matrix.arch }}
-        run: podman unshare just build "$EXTENSION" "$ARCH"
+        run: |
+          just check-rpm-locks "$EXTENSION"
+          podman unshare just build "$EXTENSION" "$ARCH"
 
       - name: Check published revision
         id: revision

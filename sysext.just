@@ -295,6 +295,7 @@ run-with-reference rootfs base script:
     cp -a "$1/usr/." "$2/usr/"
     # Valgrind needs procfs, and Ninja opens /dev/null when spawning commands.
     # Keep both mounts scoped to the smoke check.
+    # shellcheck disable=SC2016
     unshare --mount --propagation private bash -euc '
         mount --rbind /proc "$1/proc"
         touch "$1/dev/null"

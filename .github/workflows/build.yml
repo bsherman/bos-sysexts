@@ -53,10 +53,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y shellcheck yamllint
 
-      - name: Check recipes and locks
-        run: |
-          just lint
-          just check-rpm-locks
+      - name: Check recipes
+        run: just lint
 
   extension:
     name: ${{ matrix.name }}
