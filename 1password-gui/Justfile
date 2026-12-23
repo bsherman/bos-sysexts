@@ -2,14 +2,10 @@
 
 export name := "1password-gui"
 export target_image := "ghcr.io/ublue-os/bazzite:stable"
-export version := "8.12.50"
-export revision := "1"
-export rpm_base_url := "https://downloads.1password.com/linux/rpm/stable"
-export rpm_file := "1password-" + version + ".ARCH.rpm"
-export sha256_x86_64 := "bf93eff57d1c285db856d728f052290dc922c52b7dbb702512c84c4410355177"
-export sha256_aarch64 := ""
+export version := "8.12.50-1"
+export rpm_name := "1password"
 
-# The installer and verifier use the same set of public entry points.
+# Public entry points to install and verify.
 export app_commands := "1password 1Password-BrowserSupport 1Password-Crash-Handler 1password-mcp op-ssh-sign"
 
 import '../sysext.just'
@@ -81,3 +77,19 @@ check-package root:
         just check-link "$root/usr/bin/$helper" "/usr/lib/1Password/$helper"
     done
     just check-link "$app/onepassword-mcp" 1password-mcp
+
+[private]
+check-runtime rootfs base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    read -r -a commands <<< "${app_commands}"
+    # Variables in this script expand in the reference image.
+    # shellcheck disable=SC2016
+    just run-with-reference "$1" "$2" '
+        for command in "$@"; do
+            if ! libraries=$(ldd "/usr/bin/$command" 2>&1) || [[ $libraries == *"not found"* ]]; then
+                printf "%s: %s\n" "$command" "$libraries" >&2
+                exit 1
+            fi
+        done
+    ' "${commands[@]}"

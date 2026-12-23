@@ -2,7 +2,7 @@
 
 set positional-arguments
 
-export RELEASE_VERSION_PATTERN := '[0-9]+(\.[0-9]+)+\.r[0-9]+'
+export RELEASE_VERSION_PATTERN := '[0-9]+(\.[0-9]+)+-[1-9][0-9]*(\.fc[0-9]+)?(\.[1-9][0-9]*)?'
 export IMAGE_TARGET_PATTERN := '-[0-9]+-(x86-64|arm64)\.raw$'
 
 default:

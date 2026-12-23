@@ -5,7 +5,7 @@ pinned upstream RPMs as EROFS `.raw` images.
 
 | Extension | bOS hosts | Build reference | Architectures |
 | --- | --- | --- | --- |
-| `1password-cli` | uCore and Bazzite | `ghcr.io/ublue-os/ucore-minimal:lts` | x86_64, aarch64 |
+| `1password-cli` | uCore and Bazzite | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `1password-gui` | Bazzite | `ghcr.io/ublue-os/bazzite:stable` | x86_64 |
 | `dev` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `debug` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
@@ -72,9 +72,10 @@ revision bump. RPM updates still require a recipe change.
 Run `just lint` with `jq`, `shellcheck` and `yamllint` installed to check the
 Justfiles, their shell recipes, and workflow YAML.
 
-For extensions built from locked RPMs, `packages.<arch>.lock` records the
-Fedora release and each RPM's SHA-256 and HTTPS URL. Resolve the developer and debug
-RPMs against nano's RPM database with weak dependencies off
+`packages.<arch>.lock` records the Fedora release and each RPM's SHA-256 and
+HTTPS URL. The 1Password vendor RPMs use `# Fedora any`; the build still checks
+their RPM dependencies against the selected reference. Resolve the developer
+and debug RPMs against nano's RPM database with weak dependencies off
 and base packages excluded from the transaction. Use Fedora's updates archive
 when a dependency must match the base. Verify RPM signatures before updating
 the locks, and run `just check-rpm-locks` to compare shared packages. Bump the
@@ -88,8 +89,19 @@ verify the images without publishing them.
 Each rolling release is tagged with the extension name and serves its
 `<name>.conf`, `SHA256SUMS`, and versioned `.raw` files. Updex selects images
 by the host's Fedora version and architecture. Releases keep up to three package
-revisions per Fedora release and architecture. Bump `revision` in the recipe
-when rebuilding a release with different packaging at the same RPM version.
+revisions per Fedora release and architecture.
+
+Single-RPM extensions use the RPM's version and release, for example
+`mergerfs-2.42.0-1.fc44-45-x86-64.raw`. `fc44` comes from the RPM; the following
+`45` identifies the host release. For a packaging change with the same RPM,
+set `revision` to `1`, then `2` for the next rebuild, and drop it when the RPM
+changes. This appends a numeric suffix, as in `2.42.0-1.fc44.1`. The `dev` and
+`debug` bundles use a date and release number, such as `2026.12.23-1`.
+
+For the one-time cutover from `.rN` filenames, move the old bOS images out of
+`/var/lib/extensions.d` before updating with updex. Keep the images and their
+previous symlink targets until the new images have booted successfully. Updex
+can otherwise pick an old filename over the new one at the same RPM version.
 
 Once the releases exist, add `/etc/updex/catalogs.d/bos.catalog` if your host
 doesn't already ship it:

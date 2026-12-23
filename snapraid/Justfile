@@ -2,9 +2,7 @@
 
 export name := "snapraid"
 export target_image := ucore_reference
-export version := "15.0"
-export revision := "1"
-export locked_rpms := "yes"
+export version := "15.0-1.fc45"
 
 import '../sysext.just'
 

@@ -2,9 +2,7 @@
 
 export name := "tailscale"
 export target_image := ucore_reference
-export version := "1.106.6"
-export revision := "1"
-export locked_rpms := "yes"
+export version := "1.106.6-1"
 # Allow bOS to stage the sysext before a later base drops the RPM.
 export replaces_rpm := "tailscale"
 
