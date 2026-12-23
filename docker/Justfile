@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export name := "docker"
+export target_image := ucore_reference
+export version := "29.10.2"
+export revision := "1"
+export locked_rpms := "yes"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$1
+    install -Dm0644 "$root/etc/containerd/config.toml" \
+        "$root/usr/share/factory/etc/containerd/config.toml"
+    rm -r -- "$root/etc/containerd"
+    rmdir "$root/etc/docker" "$root/etc"
+    ln -s ../libexec/docker/cli-plugins/docker-compose "$root/usr/bin/docker-compose"
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$1
+    for command in docker dockerd docker-proxy containerd containerd-shim-runc-v2 ctr runc; do
+        just check-file "$root/usr/bin/$command" 0:0:755
+    done
+    for plugin in docker-buildx docker-compose; do
+        just check-file "$root/usr/libexec/docker/cli-plugins/$plugin" 0:0:755
+    done
+    just check-link "$root/usr/bin/docker-compose" ../libexec/docker/cli-plugins/docker-compose
+    just check-file "$root/usr/share/factory/etc/containerd/config.toml" 0:0:644
+    just check-file "$root/usr/lib/systemd/system/docker-sysext-selinux.service" 0:0:644
+
+[private]
+check-runtime rootfs base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just run-with-reference "$1" "$2" '
+        docker --version
+        docker buildx version
+        docker compose version
+        docker-compose version
+        containerd --version
+        runc --version
+        dockerd --validate --config-file /usr/share/factory/etc/docker/daemon.json
+    '

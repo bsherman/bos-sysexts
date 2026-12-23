@@ -1,0 +1,7 @@
+# Fedora 45
+e9b1f7c87572cabd9feb9962270b03c8ea7f465fcc41e467f60978ba1d8b09bf https://download.docker.com/linux/fedora/45/aarch64/stable/Packages/containerd.io-2.4.3-1.fc45.aarch64.rpm
+0fb5fe5fa9a51b44f219f07eeb2e4dcf86305f52842e8862a6053377781e3298 https://download.docker.com/linux/fedora/45/aarch64/stable/Packages/docker-buildx-plugin-0.39.1-1.fc45.aarch64.rpm
+9ca6c7d8c2137d9bfb6169fbe8260bd7b2142148735a7563772678a802715fe8 https://download.docker.com/linux/fedora/45/aarch64/stable/Packages/docker-ce-29.10.2-1.fc45.aarch64.rpm
+69fe3c12260643890a0f50e47e4351c1f0c7fc948e29fffb1a04e35f9b4804f7 https://download.docker.com/linux/fedora/45/aarch64/stable/Packages/docker-ce-cli-29.10.2-1.fc45.aarch64.rpm
+87e1d1d2c53b143c92adac0cbcfccfc78fcb998d0ae7ae0a2ab2213c6fbba531 https://download.docker.com/linux/fedora/45/aarch64/stable/Packages/docker-compose-plugin-5.8.1-1.fc45.aarch64.rpm
+e36063a32baf6cff2eb7b2a183431fadabbb524fb0c5ad358a4fa8661612c7f2 https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/l/libcgroup-3.0-11.fc45.aarch64.rpm

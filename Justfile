@@ -16,7 +16,13 @@ targets:
         'debug x86_64' \
         'debug aarch64' \
         'tailscale x86_64' \
-        'tailscale aarch64'
+        'tailscale aarch64' \
+        'docker x86_64' \
+        'docker aarch64' \
+        'snapraid x86_64' \
+        'snapraid aarch64' \
+        'mergerfs x86_64' \
+        'mergerfs aarch64'
 
 # Generate the GitHub Actions matrix from the supported targets.
 ci-matrix:

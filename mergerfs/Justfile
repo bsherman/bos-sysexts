@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export name := "mergerfs"
+export target_image := ucore_reference
+export version := "2.42.0"
+export revision := "1"
+export locked_rpms := "yes"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mv "$1/sbin/mount.mergerfs" "$1/usr/bin/"
+    rmdir "$1/sbin"
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just check-file "$1/usr/bin/mergerfs" 0:0:755
+    just check-file "$1/usr/bin/mount.mergerfs" 0:0:755
+    just check-file "$1/usr/bin/mergerfs-fusermount" 0:0:4755
+
+[private]
+check-runtime rootfs base:
+    @just run-with-reference "$1" "$2" 'mergerfs --version'

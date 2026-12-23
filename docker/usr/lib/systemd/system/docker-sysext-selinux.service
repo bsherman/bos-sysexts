@@ -1,0 +1,8 @@
+[Unit]
+Description=Load the Docker CE SELinux policy modules
+ConditionSecurity=selinux
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/semodule -i /usr/share/docker-ce/selinux/docker-af-alg-deny.cil /usr/share/docker-ce/selinux/docker-af-vsock-deny.cil
