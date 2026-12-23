@@ -64,11 +64,10 @@ upstream release used by uCore; verify it against the upstream asset digest.
 
 ## CI and publishing with updex
 
-Pushes, PRs, and manual runs build all supported targets. The daily scheduled
-run checks the pinned RPMs, packaging files, Fedora release, and SELinux file
-contexts for each target. It skips a matching verified build when the image
-is already published. CI caches only a verification receipt, and RPM updates
-still require a recipe change.
+Pushes, PRs, manual runs, and the daily schedule build all supported targets.
+CI checks each result against the release. An identical image is left alone;
+different contents under an existing filename fail the build and require a
+revision bump. RPM updates still require a recipe change.
 
 For extensions built from locked RPMs, `packages.<arch>.lock` records the
 Fedora release and each RPM's SHA-256 and HTTPS URL. Resolve the developer and debug
@@ -79,8 +78,8 @@ the locks, and run `just check-rpm-locks` to compare shared packages. Bump the
 recipe version or revision when changing the payload. Set
 `UCORE_REFERENCE_IMAGE` to build against a different uCore image.
 
-Successful builds on `main` publish automatically. Pull requests build and
-verify the images without publishing them.
+On `main`, each extension publishes its new images after all its architectures
+pass. Pull requests build and verify the images without publishing them.
 
 Each rolling release is tagged with the extension name and serves its
 `<name>.conf`, `SHA256SUMS`, and versioned `.raw` files. Updex selects images

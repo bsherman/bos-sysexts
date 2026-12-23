@@ -12,12 +12,11 @@ export contexts_dir := "etc/selinux/targeted/contexts/files"
 ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-nano")
 
 # Build and verify an image for the selected architecture.
-build arch=`uname -m` base_id="":
+build arch=`uname -m`:
     #!/usr/bin/env bash
     set -euo pipefail
 
     architecture=$1
-    reference_image_id=$2
     input_digest="$(just package-input-digest "${architecture}")"
 
     if [[ $EUID != 0 ]]; then
@@ -40,12 +39,8 @@ build arch=`uname -m` base_id="":
     rootfs="${work}/rootfs"
     mkdir "${rootfs}"
 
-    # CI passes the image it inspected so a moving tag can't change the build.
-    if [[ -z "${reference_image_id}" ]]; then
-        reference_image_id="$(just pull-reference "${architecture}")"
-    fi
-
     # Mount the reference image without running binaries from it.
+    reference_image_id="$(just pull-reference "${architecture}")"
     container="$(podman create "${reference_image_id}" true)"
     reference_root="$(podman mount "${container}")"
     target_info="$(just target-info "${architecture}" "${reference_root}")"
@@ -156,55 +151,6 @@ target-info arch base:
     fi
 
     printf '%s %s\n' "${fedora_version}" "${image_arch}"
-
-# Fingerprint inputs that matter even when the reference image tag floats.
-build-inputs arch=`uname -m`:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    architecture=$1
-    input_digest="$(just package-input-digest "${architecture}")"
-    reference_image_id="$(just pull-reference "${architecture}")"
-    container="$(podman create "${reference_image_id}" true)"
-    trap 'podman rm --force "$container" >/dev/null' EXIT
-
-    reference_root="$(podman mount "${container}")"
-    target_info="$(just target-info "${architecture}" "${reference_root}")"
-    read -r fedora_version image_arch <<< "${target_info}"
-    artifact="${name}-${version}.r${revision}-${fedora_version}-${image_arch}.raw"
-
-    # Hash the package recipe and overlay without depending on checkout mtimes.
-    recipe_hashes="$(sha256sum Justfile ../sysext.just)"
-    overlay_hash="$(
-        if [[ -d usr ]]; then
-            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - usr
-        fi |
-            sha256sum
-    )"
-
-    # A Fedora release change affects the artifact name. Policy changes can
-    # affect the file labels even if the release stays the same.
-    policy_hashes=$(
-        set -e
-        cd "${reference_root}/${contexts_dir}"
-
-        sha256sum file_contexts
-        for suffix in local homedirs subs subs_dist; do
-            if [[ -f "file_contexts.${suffix}" ]]; then
-                sha256sum "file_contexts.${suffix}"
-            fi
-        done
-    )
-
-    fingerprint="$(
-        printf '%s\n' "${artifact}" "${input_digest}" "${recipe_hashes}" \
-            "${overlay_hash}" "${policy_hashes}" | sha256sum
-    )"
-
-    # Return the reference ID to CI, but don't hash it: routine base image
-    # updates should not invalidate a verified build for the same inputs.
-    printf 'base_id=%s\nartifact=%s\nfingerprint=%s\n' \
-        "${reference_image_id}" "${artifact}" "${fingerprint%% *}"
 
 [private]
 stage-packages arch fedora_version digest rootfs base work:

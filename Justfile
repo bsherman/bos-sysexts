@@ -49,7 +49,11 @@ ci-matrix:
             --arg arch "${architecture}" \
             --arg runner "${runner}" \
             '{name: $name, arch: $arch, runner: $runner}'
-    done <<< "${targets}" | jq -cs '{include: .}'
+    done <<< "${targets}" | jq -cs '
+        group_by(.name) | map({
+            name: .[0].name,
+            targets: ({include: map(del(.name))} | tojson)
+        })'
 
 # Two extensions that share a Fedora RPM must ship the same build of it.
 check-rpm-locks:
@@ -81,24 +85,15 @@ check-rpm-locks:
     done
 
 # Build and verify one extension for the selected architecture.
-build name arch=`uname -m` base_id="":
+build name arch=`uname -m`:
     #!/usr/bin/env bash
     set -euo pipefail
 
     extension=$1
     architecture=$2
-    reference_image_id=$3
     recipe_file="$(just extension-justfile "${extension}")"
 
-    just --justfile "${recipe_file}" build "${architecture}" "${reference_image_id}"
-
-# Report the artifact name and build-input hash for the reference image.
-build-inputs name arch=`uname -m`:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    recipe_file="$(just extension-justfile "$1")"
-    just --justfile "${recipe_file}" build-inputs "$2"
+    just --justfile "${recipe_file}" build "${architecture}"
 
 # Verify an existing raw image.
 verify name image:
@@ -117,56 +112,18 @@ catalog name:
     recipe_file="$(just extension-justfile "$1")"
     just --justfile "${recipe_file}" catalog
 
-# Decide whether a scheduled build needs to run.
-build-needed extension artifact receipt cache_hit="false":
+# Print a published asset's digest, or nothing if the asset is new.
+published-digest extension artifact:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    extension=$1
-    artifact=$2
-    receipt=$3
-    cache_hit=$4
-
-    finish() {
-        local skip=$1
-        local reason=$2
-
-        printf '%s: %s\n' "${artifact}" "${reason}" >&2
-        printf 'skip=%s\n' "${skip}" >> "${GITHUB_OUTPUT:-/dev/stdout}"
-        exit 0
-    }
-
-    # A cached build still needs to run if there is no image to publish.
     releases="repos/${GITHUB_REPOSITORY}/releases"
-    release_id="$(
-        gh api --paginate "${releases}" \
-            --jq '.[] | [.tag_name, .id] | @tsv' |
-            awk -F '\t' -v tag="${extension}" '$1 == tag { print $2 }'
-    )"
-    if [[ -z "${release_id}" ]]; then
-        finish false "no rolling release yet"
+    release_id=$(gh api --paginate "$releases?per_page=100" |
+        jq -r --arg tag "$1" '.[] | select(.tag_name == $tag) | .id')
+    if [[ -n $release_id ]]; then
+        gh api --paginate "$releases/$release_id/assets?per_page=100" |
+            jq -r --arg name "$2" '.[] | select(.name == $name) | .digest // "-"'
     fi
-
-    published_digest="$(
-        gh api --paginate "${releases}/${release_id}/assets" \
-            --jq '.[] | [.name, (.digest // "-")] | @tsv' |
-            awk -F '\t' -v name="${artifact}" '$1 == name { print $2 }'
-    )"
-    if [[ -z "${published_digest}" ]]; then
-        finish false "image is missing from the release"
-    fi
-
-    if [[ "${cache_hit}" == true && -r "${receipt}" ]]; then
-        verified_digest="$(< "${receipt}")"
-        if [[ "${published_digest}" == "${verified_digest}" ]]; then
-            finish true "verified image already published"
-        fi
-    fi
-
-    # A versioned asset is immutable, even if its inputs have changed.
-    echo "::warning::${artifact} does not match a verified build for these inputs." \
-        "Bump the recipe revision to publish a replacement." >&2
-    finish true "release already contains this revision"
 
 [private]
 extension-justfile name:
