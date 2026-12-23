@@ -10,7 +10,6 @@ pinned upstream RPMs as EROFS `.raw` images.
 | `dev` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `debug` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `tailscale` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `docker` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `snapraid` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `mergerfs` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 
@@ -36,7 +35,6 @@ podman unshare just build 1password-gui
 podman unshare just build dev
 podman unshare just build debug
 podman unshare just build tailscale
-podman unshare just build docker
 podman unshare just build snapraid
 podman unshare just build mergerfs
 ```
@@ -59,15 +57,6 @@ vendor `/etc/default/tailscaled` only if the file is absent, and uses the
 existing state in `/var/lib/tailscale`. Its vendor files can overlap the
 baked-in `tailscale` RPM so you can stage it before moving to a base that
 omits that package. Test the move on a host you can reach without Tailscale.
-
-`docker` uses Docker CE, containerd, Buildx, and Compose. After rebooting to
-merge the extension, run `sudo systemctl enable --now docker.service` if you
-want Docker to start at boot. The extension seeds `/etc/docker/daemon.json`
-and `/etc/containerd/config.toml` only when they are absent. The default daemon
-config enables SELinux labeling, and starting Docker loads the two Docker CE
-SELinux deny modules. Those modules apply to the host's container policy and
-remain installed if you remove the extension. Stop and disable `docker.service`
-before removing the extension.
 
 `snapraid` and `mergerfs` are independent. They ship the tools and do not
 configure disks, mounts, or timers. The mergerfs RPM comes from the same

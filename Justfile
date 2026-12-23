@@ -17,8 +17,6 @@ targets:
         'debug aarch64' \
         'tailscale x86_64' \
         'tailscale aarch64' \
-        'docker x86_64' \
-        'docker aarch64' \
         'snapraid x86_64' \
         'snapraid aarch64' \
         'mergerfs x86_64' \
