@@ -60,6 +60,9 @@ jobs:
       - name: Check recipes
         run: just lint
 
+      - name: Generate nano feature definitions
+        run: just features "$RUNNER_TEMP/sysupdate.bos.d"
+
   extension:
     name: ${{ matrix.name }}
     needs: get-targets
