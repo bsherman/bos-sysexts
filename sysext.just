@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: Timothée Ravier <tim@siosm.fr>
 # SPDX-License-Identifier: Apache-2.0 AND MIT
-# RPM extraction and EROFS packaging adapted from fedora-sysexts/community's
-# sysext.just (MIT).
+# Shared build steps, imported by each extension's Justfile.
+# The RPM extraction and EROFS packaging approach came from
+# fedora-sysexts/community's sysext.just (MIT). This file is maintained here
+# and does not track the upstream file.
 
 set positional-arguments
 set allow-duplicate-recipes
