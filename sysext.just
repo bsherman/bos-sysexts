@@ -84,7 +84,15 @@ image-version:
 
     # Keep the release numeric, with the optional Fedora RPM dist tag.
     # A numeric packaging suffix sorts after the original RPM release in updex.
-    if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)+-[1-9][0-9]*(\.fc[0-9]+)?$ ||
+    version_pattern='^[0-9]+(\.[0-9]+)+-[1-9][0-9]*(\.fc[0-9]+)?$'
+    if [[ ${bundle:-} == yes ]]; then
+        version_pattern='^[0-9]{4}\.(0[1-9]|1[0-2])\.(0[1-9]|[12][0-9]|3[01])-[1-9][0-9]*$'
+        if [[ -n ${revision:-} ]]; then
+            printf 'Bump the dated release number for %s instead of setting revision\n' "$name" >&2
+            exit 1
+        fi
+    fi
+    if [[ ! "$version" =~ $version_pattern ||
           ( -n ${revision:-} && ! "$revision" =~ ^[1-9][0-9]*$ ) ]]; then
         printf 'Unsupported version or revision for %s: %s %s\n' \
             "$name" "$version" "${revision:-}" >&2
