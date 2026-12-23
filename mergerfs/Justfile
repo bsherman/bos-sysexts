@@ -2,9 +2,7 @@
 
 export name := "mergerfs"
 export target_image := ucore_reference
-export version := "2.42.0"
-export revision := "1"
-export locked_rpms := "yes"
+export version := "2.42.0-1.fc44"
 
 import '../sysext.just'
 

@@ -7,7 +7,7 @@ on:  # yamllint disable-line rule:truthy
     branches:
       - main
   schedule:
-    - cron: '24 6 * * *'  # Daily at 06:24 UTC
+    - cron: '30 9 * * *'  # After the daily bOS build
   workflow_dispatch:
 
 permissions:
@@ -26,233 +26,47 @@ jobs:
           persist-credentials: false
 
       - name: Install Just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4
+        # v4
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3
 
       - name: Generate build matrix
         id: targets
         run: |
-          just check-rpm-locks
           matrix="$(just ci-matrix)"
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
-  build:
-    name: Build ${{ matrix.name }} (${{ matrix.arch }})
+  lint:
+    name: Lint Sysexts
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Just
+        # v4
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3
+
+      - name: Install linters
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck yamllint
+
+      - name: Check recipes
+        run: just lint
+
+  extension:
+    name: ${{ matrix.name }}
     needs: get-targets
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.get-targets.outputs.matrix) }}
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          persist-credentials: false
-
-      - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cpio erofs-utils just podman rpm rpm2cpio
-
-      - name: Inspect build inputs
-        id: inputs
-        if: &track-inputs github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        env:
-          EXTENSION: ${{ matrix.name }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          inputs=$(podman unshare just build-inputs "$EXTENSION" "$ARCH")
-          printf '%s\n' "$inputs" >> "$GITHUB_OUTPUT"
-
-      - name: Restore verification receipt
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        id: verified
-        if: *track-inputs
-        with:
-          path: ${{ runner.temp }}/verified-sha256
-          key: sysext-verified-v1-${{ matrix.name }}-${{ matrix.arch }}-${{ steps.inputs.outputs.fingerprint }}
-
-      - name: Decide whether a scheduled build is needed
-        id: decision
-        if: github.event_name == 'schedule' && steps.inputs.outcome == 'success'
-        shell: bash
-        env:
-          EXTENSION: ${{ matrix.name }}
-          ARTIFACT: ${{ steps.inputs.outputs.artifact }}
-          CACHE_HIT: ${{ steps.verified.outputs.cache-hit }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          just build-needed "$EXTENSION" "$ARTIFACT" \
-            "$RUNNER_TEMP/verified-sha256" "$CACHE_HIT"
-
-      - name: Build and verify
-        id: build
-        if: steps.decision.outputs.skip != 'true'
-        env:
-          EXTENSION: ${{ matrix.name }}
-          ARCH: ${{ matrix.arch }}
-          BASE_ID: ${{ steps.inputs.outputs.base_id }}
-        run: podman unshare just build "$EXTENSION" "$ARCH" "$BASE_ID"
-
-      - name: Record verified build
-        if: steps.inputs.outcome == 'success' && steps.build.outcome == 'success'
-        env:
-          ARTIFACT: ${{ steps.inputs.outputs.artifact }}
-        run: |
-          digest=$(sha256sum "dist/$ARTIFACT")
-          printf 'sha256:%s\n' "${digest%% *}" > "$RUNNER_TEMP/verified-sha256"
-
-      - name: Cache verification receipt
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        if: >-
-          steps.verified.outcome == 'success' &&
-          steps.build.outcome == 'success' &&
-          steps.verified.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/verified-sha256
-          key: ${{ steps.verified.outputs.cache-primary-key }}
-
-      - name: Upload verified image
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        # Only main builds feed rolling releases.
-        if: >-
-          github.event_name != 'pull_request' &&
-          github.ref == 'refs/heads/main' &&
-          steps.build.outcome == 'success'
-        with:
-          name: ${{ matrix.name }}-${{ matrix.arch }}
-          path: dist/*.raw
-          if-no-files-found: error
-          retention-days: 1
-
-  publish:
-    name: Publish Sysexts
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-26.04
-    concurrency:
-      group: publish-sysexts
+      matrix:
+        include: ${{ fromJSON(needs.get-targets.outputs.matrix) }}
     permissions:
+      # The reusable workflow grants write only to its publish job.
       contents: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          persist-credentials: false
-
-      - name: Download verified images
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Install just
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y just
-
-      - name: Publish catalog releases
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          shopt -s nullglob
-          export LC_ALL=C
-          work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
-          releases="repos/$GITHUB_REPOSITORY/releases"
-
-          names=$(just targets | cut -d ' ' -f 1 | sort -u)
-          for name in $names; do
-            version_pattern='[0-9]+(\.[0-9]+)+\.r[0-9]+'
-            image_pattern="^${name}-${version_pattern}-([0-9]+)-(x86-64|arm64)\.raw$"
-            images=(dist/"$name"-*.raw)
-
-            # A scheduled run may have skipped every build for this extension.
-            if (( ${#images[@]} == 0 )) && [[ $GITHUB_EVENT_NAME != schedule ]]; then
-              printf 'Missing build outputs for %s\n' "$name" >&2
-              exit 1
-            fi
-
-            if ! gh release view "$name" >/dev/null 2>&1; then
-              if (( ${#images[@]} == 0 )); then
-                continue
-              fi
-              gh release create "$name" --latest=false --title "$name" \
-                --notes "Rolling $name sysext release for updex."
-            fi
-            release_id=$(gh api "$releases/tags/$name" --jq '.id')
-            gh api --paginate "$releases/$release_id/assets" \
-              --jq '.[] | [.name, (.digest // "-")] | @tsv' > "$work/assets"
-
-            # Combine new build outputs with the images already in the release.
-            unset release_digests image_targets retained_images
-            declare -A release_digests=() image_targets=() retained_images=()
-
-            while IFS=$'\t' read -r filename digest; do
-              release_digests["$filename"]=$digest
-              if [[ $filename =~ $image_pattern ]]; then
-                image_targets["$filename"]="${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
-              fi
-            done < "$work/assets"
-
-            for image in "${images[@]}"; do
-              filename=${image##*/}
-              if [[ ! $filename =~ $image_pattern ]]; then
-                printf 'Unexpected image filename: %s\n' "$filename" >&2
-                exit 1
-              fi
-              image_targets["$filename"]="${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
-
-              if [[ -v 'release_digests[$filename]' ]]; then
-                digest=$(sha256sum "$image")
-                if [[ ${release_digests[$filename]} != "sha256:${digest%% *}" ]]; then
-                  echo "::warning::$filename already exists with different contents." \
-                    "Bump the recipe revision to publish a replacement."
-                fi
-              fi
-            done
-
-            # Each row is Fedora version, architecture, and image filename.
-            # Sort newest first within each target and keep three revisions.
-            for filename in "${!image_targets[@]}"; do
-              printf '%s %s\n' "${image_targets[$filename]}" "$filename"
-            done |
-              sort -k1,1 -k2,2 -k3,3Vr |
-              awk '++count[$1 FS $2] <= 3 { print $3 }' |
-              sort > "$work/retain"
-
-            # Upload new images before adding them to the checksum manifest.
-            : > "$work/SHA256SUMS"
-            while IFS= read -r filename; do
-              retained_images["$filename"]=1
-              if [[ ! -v 'release_digests[$filename]' ]]; then
-                image="dist/$filename"
-                digest=$(sha256sum "$image")
-                release_digests["$filename"]="sha256:${digest%% *}"
-                gh release upload "$name" "$image"
-              fi
-
-              digest=${release_digests[$filename]}
-              if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
-                printf 'Missing GitHub SHA-256 digest for %s\n' "$filename" >&2
-                exit 1
-              fi
-              printf '%s  %s\n' "${digest#sha256:}" "$filename" >> "$work/SHA256SUMS"
-            done < "$work/retain"
-
-            # Replace the catalog definition and manifest only when they change.
-            just catalog "$name" >"$work/$name.conf"
-            for filename in "$name.conf" SHA256SUMS; do
-              digest=$(sha256sum "$work/$filename")
-              if [[ ${release_digests[$filename]:-} != "sha256:${digest%% *}" ]]; then
-                gh release upload "$name" --clobber "$work/$filename"
-              fi
-            done
-
-            # Remove old images only after the manifest stops listing them.
-            for filename in "${!release_digests[@]}"; do
-              if [[ $filename =~ $image_pattern && ! -v 'retained_images[$filename]' ]]; then
-                gh release delete-asset "$name" "$filename" --yes
-              fi
-            done
-          done
+    uses: ./.github/workflows/build-extension.yml
+    with:
+      name: ${{ matrix.name }}
+      targets: ${{ matrix.targets }}

@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: Timothée Ravier <tim@siosm.fr>
 # SPDX-License-Identifier: Apache-2.0 AND MIT
-# RPM extraction and EROFS packaging adapted from fedora-sysexts/community's
-# sysext.just (MIT).
+# Shared build steps, imported by each extension's Justfile.
+# The RPM extraction and EROFS packaging approach came from
+# fedora-sysexts/community's sysext.just (MIT). This file is maintained here
+# and does not track the upstream file.
 
 set positional-arguments
 set allow-duplicate-recipes
@@ -12,13 +14,12 @@ export contexts_dir := "etc/selinux/targeted/contexts/files"
 ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-nano")
 
 # Build and verify an image for the selected architecture.
-build arch=`uname -m` base_id="":
+build arch=`uname -m`:
     #!/usr/bin/env bash
     set -euo pipefail
 
     architecture=$1
-    reference_image_id=$2
-    input_digest="$(just package-input-digest "${architecture}")"
+    image_version="$(just image-version)"
 
     if [[ $EUID != 0 ]]; then
         printf 'Run with sudo or podman unshare\n' >&2
@@ -40,24 +41,20 @@ build arch=`uname -m` base_id="":
     rootfs="${work}/rootfs"
     mkdir "${rootfs}"
 
-    # CI passes the image it inspected so a moving tag can't change the build.
-    if [[ -z "${reference_image_id}" ]]; then
-        reference_image_id="$(just pull-reference "${architecture}")"
-    fi
-
     # Mount the reference image without running binaries from it.
+    reference_image_id="$(just pull-reference "${architecture}")"
     container="$(podman create "${reference_image_id}" true)"
     reference_root="$(podman mount "${container}")"
     target_info="$(just target-info "${architecture}" "${reference_root}")"
     read -r fedora_version image_arch <<< "${target_info}"
-    just stage-packages "${architecture}" "${fedora_version}" "${input_digest}" \
+    just stage-packages "${architecture}" "${fedora_version}" \
         "${rootfs}" "${reference_root}" "${work}"
     just install-package "${rootfs}"
 
     # systemd-sysext uses these fields to decide whether to merge the image.
     metadata_dir="${rootfs}/usr/lib/extension-release.d"
     install -d "${metadata_dir}"
-    printf '%s\n' 'ID=_any' \
+    printf '%s\n' "ID=${release_id:-_any}" \
         "VERSION_ID=${fedora_version}" "ARCHITECTURE=${image_arch}" \
         > "${metadata_dir}/extension-release.${name}"
     if [[ -d "${rootfs}/usr/lib/systemd/system" ]]; then
@@ -65,7 +62,7 @@ build arch=`uname -m` base_id="":
     fi
     just check-tree "${rootfs}" "${reference_root}" "${work}/paths"
 
-    image="${work}/${name}-${version}.r${revision}-${fedora_version}-${image_arch}.raw"
+    image="${work}/${name}-${image_version}-${fedora_version}-${image_arch}.raw"
     just build-erofs "${rootfs}" "${reference_root}" "${image}"
     just verify "${image}"
     if [[ "${architecture}" == "$(uname -m)" ]]; then
@@ -83,32 +80,27 @@ build arch=`uname -m` base_id="":
     printf '%s\n' "$output"
 
 [private]
-package-input-digest arch:
+image-version:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [[ ${locked_rpms:-} == yes ]]; then
-        digest="$(sha256sum "packages.$1.lock")"
-        printf '%s\n' "${digest%% *}"
-        exit 0
+
+    # Keep the release numeric, with the optional Fedora RPM dist tag.
+    # A numeric packaging suffix sorts after the original RPM release in updex.
+    version_pattern='^[0-9]+(\.[0-9]+)+-[1-9][0-9]*(\.fc[0-9]+)?$'
+    if [[ ${bundle:-} == yes ]]; then
+        version_pattern='^[0-9]{4}\.(0[1-9]|1[0-2])\.(0[1-9]|[12][0-9]|3[01])-[1-9][0-9]*$'
+        if [[ -n ${revision:-} ]]; then
+            printf 'Bump the dated release number for %s instead of setting revision\n' "$name" >&2
+            exit 1
+        fi
     fi
-
-    case "$1" in
-        x86_64)
-            rpm_checksum=${sha256_x86_64}
-            ;;
-        aarch64)
-            rpm_checksum=${sha256_aarch64:-}
-            ;;
-        *)
-            rpm_checksum=
-            ;;
-    esac
-
-    if [[ -z "${rpm_checksum}" ]]; then
-        printf '%s does not support %s\n' "$name" "$1" >&2
+    if [[ ! "$version" =~ $version_pattern ||
+          ( -n ${revision:-} && ! "$revision" =~ ^[1-9][0-9]*$ ) ]]; then
+        printf 'Unsupported version or revision for %s: %s %s\n' \
+            "$name" "$version" "${revision:-}" >&2
         exit 1
     fi
-    printf '%s\n' "${rpm_checksum}"
+    printf '%s%s\n' "$version" "${revision:+.$revision}"
 
 [private]
 pull-reference arch:
@@ -157,76 +149,23 @@ target-info arch base:
 
     printf '%s %s\n' "${fedora_version}" "${image_arch}"
 
-# Fingerprint inputs that matter even when the reference image tag floats.
-build-inputs arch=`uname -m`:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    architecture=$1
-    input_digest="$(just package-input-digest "${architecture}")"
-    reference_image_id="$(just pull-reference "${architecture}")"
-    container="$(podman create "${reference_image_id}" true)"
-    trap 'podman rm --force "$container" >/dev/null' EXIT
-
-    reference_root="$(podman mount "${container}")"
-    target_info="$(just target-info "${architecture}" "${reference_root}")"
-    read -r fedora_version image_arch <<< "${target_info}"
-    artifact="${name}-${version}.r${revision}-${fedora_version}-${image_arch}.raw"
-
-    # Hash the package recipe and overlay without depending on checkout mtimes.
-    recipe_hashes="$(sha256sum Justfile ../sysext.just)"
-    overlay_hash="$(
-        if [[ -d usr ]]; then
-            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - usr
-        fi |
-            sha256sum
-    )"
-
-    # A Fedora release change affects the artifact name. Policy changes can
-    # affect the file labels even if the release stays the same.
-    policy_hashes=$(
-        set -e
-        cd "${reference_root}/${contexts_dir}"
-
-        sha256sum file_contexts
-        for suffix in local homedirs subs subs_dist; do
-            if [[ -f "file_contexts.${suffix}" ]]; then
-                sha256sum "file_contexts.${suffix}"
-            fi
-        done
-    )
-
-    fingerprint="$(
-        printf '%s\n' "${artifact}" "${input_digest}" "${recipe_hashes}" \
-            "${overlay_hash}" "${policy_hashes}" | sha256sum
-    )"
-
-    # Return the reference ID to CI, but don't hash it: routine base image
-    # updates should not invalidate a verified build for the same inputs.
-    printf 'base_id=%s\nartifact=%s\nfingerprint=%s\n' \
-        "${reference_image_id}" "${artifact}" "${fingerprint%% *}"
-
 [private]
-stage-packages arch fedora_version digest rootfs base work:
+stage-packages arch fedora_version rootfs base work:
     #!/usr/bin/env bash
     set -euo pipefail
     architecture=$1
     fedora_version=$2
-    input_digest=$3
-    rootfs=$4
-    reference_root=$5
-    work=$6
+    rootfs=$3
+    reference_root=$4
+    work=$5
+    lock="packages.${architecture}.lock"
 
-    if [[ ${locked_rpms:-} == yes ]]; then
-        lock="packages.${architecture}.lock"
-        just download-locked-rpms "$lock" "$fedora_version" "${work}/rpms"
-        just stage-locked-rpms "$architecture" "$rootfs" "$reference_root" "${work}/rpms"
-    else
-        filename=${rpm_file//ARCH/$architecture}
-        rpm_path="$work/package.rpm"
-        just download-rpm "$rpm_base_url/$architecture/$filename" "$input_digest" "$rpm_path"
-        just stage-rpm "$rpm_path" "$rootfs"
+    if [[ ! -f "$lock" ]]; then
+        printf '%s does not support %s: missing %s\n' "$name" "$architecture" "$lock" >&2
+        exit 1
     fi
+    just download-locked-rpms "$lock" "$fedora_version" "${work}/rpms"
+    just stage-locked-rpms "$architecture" "$rootfs" "$reference_root" "${work}/rpms"
 
     if [[ -d usr ]]; then
         cp -R usr "${rootfs}/"
@@ -241,7 +180,7 @@ download-locked-rpms lock fedora_version destination:
     destination=$3
 
     read -r header < "$lock"
-    if [[ "$header" != "# Fedora $fedora_version" ]]; then
+    if [[ "$header" != "# Fedora $fedora_version" && "$header" != "# Fedora any" ]]; then
         printf '%s does not match Fedora %s\n' "$lock" "$fedora_version" >&2
         exit 1
     fi
@@ -271,11 +210,14 @@ stage-locked-rpms arch rootfs base rpm_dir:
     reference_root=$3
     rpms=("$4"/*.rpm)
 
-    # Check all dependencies together against the reference RPM database.
-    # --test leaves the reference unchanged and runs no package scriptlets.
-    rpm --root "$reference_root" --dbpath /usr/share/rpm \
-        -U --test --noscripts --notriggers --replacepkgs --nosignature --ignorearch \
-        "${rpms[@]}"
+    if [[ ${bundle:-} != yes ]]; then
+        if (( ${#rpms[@]} != 1 )); then
+            printf '%s must lock exactly one RPM\n' "$name" >&2
+            exit 1
+        fi
+        just check-rpm-version "${rpms[0]}"
+    fi
+    just check-rpm-transaction "$reference_root" "${rpms[@]}"
     for rpm_path in "${rpms[@]}"; do
         just check-rpm-payload "$rpm_path" "$architecture"
         just stage-rpm "$rpm_path" "$rootfs"
@@ -288,6 +230,27 @@ stage-locked-rpms arch rootfs base rpm_dir:
     if [[ -x "$rootfs/usr/bin/soelim.groff" ]]; then
         ln -sfn soelim.groff "$rootfs/usr/bin/soelim"
     fi
+
+[private]
+check-rpm-version rpm:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    expected="${rpm_name:-$name} 0 $version"
+    actual=$(rpm -qp --nosignature --qf '%{NAME} %{EPOCHNUM} %{VERSION}-%{RELEASE}' "$1")
+    if [[ "$actual" != "$expected" ]]; then
+        printf 'Unexpected RPM metadata: expected %s, got %s\n' "$expected" "$actual" >&2
+        exit 1
+    fi
+
+# Check dependencies together without changing the reference or running scriptlets.
+[private]
+check-rpm-transaction base +rpms:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    reference_root=$1
+    shift
+    rpm --root "$reference_root" --dbpath /usr/share/rpm \
+        -U --test --noscripts --notriggers --replacepkgs --nosignature --ignorearch "$@"
 
 [private]
 check-rpm-payload rpm architecture:
@@ -341,19 +304,26 @@ check-runtime rootfs base:
 # Test programs with the reference image's interpreter, libraries and files.
 # The reference root is a disposable Podman container, not the build host.
 [private]
-run-with-reference rootfs base script:
+run-with-reference rootfs base script *args:
     #!/usr/bin/env bash
     set -euo pipefail
     cp -a "$1/usr/." "$2/usr/"
+    reference_root=$2
+    script=$3
+    shift 3
     # Valgrind needs procfs, and Ninja opens /dev/null when spawning commands.
     # Keep both mounts scoped to the smoke check.
+    # shellcheck disable=SC2016
     unshare --mount --propagation private bash -euc '
-        mount --rbind /proc "$1/proc"
-        touch "$1/dev/null"
-        mount --bind /dev/null "$1/dev/null"
+        reference_root=$1
+        script=$2
+        shift 2
+        mount --rbind /proc "$reference_root/proc"
+        touch "$reference_root/dev/null"
+        mount --bind /dev/null "$reference_root/dev/null"
         env -i PATH=/usr/bin:/usr/sbin HOME=/root LC_ALL=C \
-            chroot "$1" /usr/bin/bash -euc "$2"
-    ' -- "$2" "$3"
+            chroot "$reference_root" /usr/bin/bash -euc "$script" -- "$@"
+    ' -- "$reference_root" "$script" "$@"
 
 [private]
 check-tree rootfs base paths:
@@ -443,7 +413,7 @@ verify image:
         exit 1
     fi
 
-    grep -Fxq 'ID=_any' "${metadata}"
+    grep -Fxq "ID=${release_id:-_any}" "${metadata}"
     grep -Fxq "VERSION_ID=${BASH_REMATCH[1]}" "$metadata"
     grep -Fxq "ARCHITECTURE=${BASH_REMATCH[2]}" "$metadata"
     if [[ -d "${work}/usr/lib/systemd/system" ]]; then

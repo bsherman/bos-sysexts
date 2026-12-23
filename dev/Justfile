@@ -2,9 +2,9 @@
 
 export name := "dev"
 export target_image := ucore_reference
-export version := "2026.12.22"
-export revision := "2"
-export locked_rpms := "yes"
+export version := "2026.12.23-1"
+export bundle := "yes"
+export release_id := "fedora"
 
 import '../sysext.just'
 
@@ -19,7 +19,7 @@ install-package root:
         ln -sfn "../../bin/ccache" "$root/usr/lib64/ccache/$compiler"
     done
     # These are optional upstream system-wide defaults and cache directories.
-    rm -rf -- "$root/etc" "$root/var"
+    rm -rf -- "${root:?}/etc" "${root:?}/var"
 
 [private]
 check-package root:
@@ -37,6 +37,8 @@ check-package root:
 check-runtime rootfs base:
     #!/usr/bin/env bash
     set -euo pipefail
+    # Variables in this script expand in the reference image.
+    # shellcheck disable=SC2016
     just run-with-reference "$1" "$2" '
         work=$(mktemp -d /tmp/dev-test.XXXXXXXX)
         cd "$work"

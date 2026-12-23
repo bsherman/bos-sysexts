@@ -1,0 +1,101 @@
+---
+name: Build One Sysext
+
+on:  # yamllint disable-line rule:truthy
+  workflow_call:
+    inputs:
+      name:
+        required: true
+        type: string
+      targets:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.targets) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cpio erofs-utils just podman rpm rpm2cpio
+
+      - name: Build and verify
+        env:
+          EXTENSION: ${{ inputs.name }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          just check-rpm-locks "$EXTENSION"
+          podman unshare just build "$EXTENSION" "$ARCH"
+
+      - name: Check published revision
+        id: revision
+        shell: bash
+        env:
+          EXTENSION: ${{ inputs.name }}
+          ARCH: ${{ matrix.arch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image=$(just check-published "$EXTENSION" dist/*.raw)
+          (cd dist && sha256sum -- *.raw) > "dist/$ARCH.sha256"
+          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
+
+      - name: Upload verified checksum and any new image
+        # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: >-
+          github.event_name != 'pull_request' &&
+          github.ref == 'refs/heads/main'
+        with:
+          name: ${{ inputs.name }}-${{ matrix.arch }}
+          path: |
+            dist/${{ matrix.arch }}.sha256
+            ${{ steps.revision.outputs.image }}
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  publish:
+    name: Publish
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-26.04
+    concurrency:
+      group: publish-sysext-${{ inputs.name }}
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+
+      - name: Download verified checksums and new images
+        # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: ${{ inputs.name }}-*
+          path: dist
+          merge-multiple: true
+
+      - name: Install Just
+        # v4
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3
+
+      - name: Publish catalog release
+        env:
+          EXTENSION: ${{ inputs.name }}
+          GH_TOKEN: ${{ github.token }}
+        run: just publish "$EXTENSION" dist

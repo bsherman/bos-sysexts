@@ -2,9 +2,9 @@
 
 export name := "debug"
 export target_image := ucore_reference
-export version := "2026.12.22"
-export revision := "1"
-export locked_rpms := "yes"
+export version := "2026.12.23-1"
+export bundle := "yes"
+export release_id := "fedora"
 
 import '../sysext.just'
 
@@ -13,7 +13,7 @@ install-package root:
     #!/usr/bin/env bash
     set -euo pipefail
     # Leave system-wide GDB and debuginfod settings to the host.
-    rm -rf -- "$1/etc"
+    rm -rf -- "${1:?}/etc"
 
 [private]
 check-package root:
