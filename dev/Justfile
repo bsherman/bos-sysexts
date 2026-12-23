@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 export name := "dev"
+export deploy_target := "ucore-nano"
 export target_image := ucore_reference
 export version := "2026.12.23-1"
 export bundle := "yes"

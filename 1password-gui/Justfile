@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 export name := "1password-gui"
+export deploy_target := "bazzite"
 export target_image := "ghcr.io/ublue-os/bazzite:stable"
 export version := "8.12.50-1"
 export rpm_name := "1password"

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 export name := "mergerfs"
+export deploy_target := "ucore-nano"
 export target_image := ucore_reference
 export version := "2.42.0-1.fc44"
 

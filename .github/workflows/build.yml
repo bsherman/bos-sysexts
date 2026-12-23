@@ -18,7 +18,9 @@ jobs:
     name: Get Sysext Build Targets
     runs-on: ubuntu-26.04
     outputs:
-      matrix: ${{ steps.targets.outputs.matrix }}
+      standalone: ${{ steps.targets.outputs.standalone }}
+      component: ${{ steps.targets.outputs.component }}
+      dependent: ${{ steps.targets.outputs.dependent }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -32,8 +34,10 @@ jobs:
       - name: Generate build matrix
         id: targets
         run: |
-          matrix="$(just ci-matrix)"
-          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+          for group in standalone component dependent; do
+            matrix="$(just ci-matrix "$group")"
+            printf '%s=%s\n' "$group" "$matrix" >> "$GITHUB_OUTPUT"
+          done
 
   lint:
     name: Lint Sysexts
@@ -59,10 +63,11 @@ jobs:
   extension:
     name: ${{ matrix.name }}
     needs: get-targets
+    if: needs.get-targets.outputs.standalone != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.get-targets.outputs.matrix) }}
+        include: ${{ fromJSON(needs.get-targets.outputs.standalone) }}
     permissions:
       # The reusable workflow grants write only to its publish job.
       contents: write
@@ -70,3 +75,36 @@ jobs:
     with:
       name: ${{ matrix.name }}
       targets: ${{ matrix.targets }}
+
+  component:
+    name: ${{ matrix.name }}
+    needs: get-targets
+    if: needs.get-targets.outputs.component != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.get-targets.outputs.component) }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-extension.yml
+    with:
+      name: ${{ matrix.name }}
+      targets: ${{ matrix.targets }}
+
+  dependent:
+    name: ${{ matrix.name }}
+    needs: [get-targets, component]
+    if: >-
+      ${{ !cancelled() && needs.get-targets.result == 'success' &&
+      needs.get-targets.outputs.dependent != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.get-targets.outputs.dependent) }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-extension.yml
+    with:
+      name: ${{ matrix.name }}
+      targets: ${{ matrix.targets }}
+      publish: ${{ needs.component.result == 'success' }}

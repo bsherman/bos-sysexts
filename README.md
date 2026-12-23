@@ -3,19 +3,22 @@
 System extensions for [bOS](https://github.com/bsherman/bos), packaged from
 pinned upstream RPMs as EROFS `.raw` images.
 
-| Extension | bOS hosts | Build reference | Architectures |
+| Extension | Supported target | Build reference | Architectures |
 | --- | --- | --- | --- |
-| `1password-cli` | uCore and Bazzite | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `1password-cli` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `1password-gui` | Bazzite | `ghcr.io/ublue-os/bazzite:stable` | x86_64 |
-| `dev` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `debug` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `tailscale` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `dev` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `debug` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `tailscale` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `snapraid` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `mergerfs` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 
-Bazzite is currently tested on x86_64 only. The CLI can be used on Bazzite
-when its Fedora release matches the CLI image. Browser integration requires
-the appropriate native messaging setup for your browser.
+uCore stable on x86_64 and aarch64 is the goal for server extensions.
+Today their build and test reference is the bOS nano prototype. A compatible
+Fedora release or a catalog listing does not extend that support to stock
+uCore, uCore minimal, or Bazzite. Existing 1Password CLI installs on Bazzite
+can keep using the catalog, but the CLI is only tested against nano.
+Browser integration requires the appropriate native messaging setup.
 
 `dev` provides GCC and G++, Make, CMake, Ninja, Autotools, ccache and
 Python packaging tools. `debug` provides GDB, strace, ltrace, perf,
@@ -62,7 +65,37 @@ omits that package. Test the move on a host you can reach without Tailscale.
 configure disks, mounts, or timers. The mergerfs RPM comes from the same
 upstream release used by uCore; verify it against the upstream asset digest.
 
-## CI and publishing with updex
+## Install features on nano
+
+While the definitions are being tested, install them under `/usr/local`.
+The generated files start disabled. Updex writes enablement under `/etc`.
+Neither nano nor bOS Bazzite needs a preconfigured bOS catalog.
+
+```sh
+mkdir -p dist
+just features dist/sysupdate.bos.d
+sudo install -d /usr/local/lib/sysupdate.bos.d
+sudo install -m 0644 dist/sysupdate.bos.d/* /usr/local/lib/sysupdate.bos.d/
+updex features list --component bos
+sudo updex features enable snapraid --component bos --now --no-refresh
+```
+
+`just features` takes a new output directory under an existing parent.
+Reboot to activate the staged images. The updex timer stages subsequent
+updates for the next boot.
+
+If you already installed bOS extensions through the catalog on nano, record
+the enabled features and move `/etc/sysupdate.catalog-bos.d/` and
+`/etc/updex/catalogs.d/bos.catalog` aside before enabling those features
+again with `updex features enable <name> --component bos`. Leave the installed
+images and links in place; same-named catalog
+definitions take precedence until moved. For the one-time cutover from
+`.rN` filenames, also move the old images out of `/var/lib/extensions.d`
+before running `updex features update --component bos --no-refresh`.
+Verify the new links before rebooting, and keep the old images and link
+targets for rollback.
+
+## CI and publishing
 
 Pushes, PRs, manual runs, and the daily schedule build all supported targets.
 CI checks each result against the release. An identical image is left alone;
@@ -83,8 +116,23 @@ recipe version or revision when changing the payload. Set
 `UCORE_REFERENCE_IMAGE` to build against a different uCore image.
 
 On `main`, each extension publishes its new images after all its architectures
-pass and the publisher checks their build checksums. Pull requests build and
-verify the images without publishing them.
+pass and the publisher checks their build checksums. Shared components publish
+before dependent extensions. Pull requests build and verify the images.
+
+Export `deploy_target` in each extension's Justfile. An exported `components` list names
+the other extensions that must be installed with it. A component can set
+`component_only := "yes"` to omit its own feature switch. The generated
+transfer belongs to each feature that needs the component, so updex keeps
+it while any of those features are enabled. Component RPMs are included in
+the dependency check and their files in the runtime check, but the dependent
+image does not ship them. Components must provide matching targets and
+architectures and cannot declare their own component dependencies.
+
+For tightly coupled nano extensions, set `release_id := "fedora"` and
+`require_ucore_level := "yes"` once the nano reference advertises
+`SYSEXT_LEVEL=ucore-<Fedora release>`. These images omit `VERSION_ID` in
+the extension metadata so that systemd rejects hosts without that level.
+The filename still includes the Fedora release for updex.
 
 Each rolling release is tagged with the extension name and serves its
 `<name>.conf`, `SHA256SUMS`, and versioned `.raw` files. Updex selects images
@@ -98,13 +146,10 @@ set `revision` to `1`, then `2` for the next rebuild, and drop it when the RPM
 changes. This appends a numeric suffix, as in `2.42.0-1.fc44.1`. The `dev` and
 `debug` bundles use a date and release number, such as `2026.12.23-1`.
 
-For the one-time cutover from `.rN` filenames, move the old bOS images out of
-`/var/lib/extensions.d` before updating with updex. Keep the images and their
-previous symlink targets until the new images have booted successfully. Updex
-can otherwise pick an old filename over the new one at the same RPM version.
+## Optional catalog setup
 
-Once the releases exist, add `/etc/updex/catalogs.d/bos.catalog` if your host
-doesn't already ship it:
+All releases retain their catalog `.conf` files. If you prefer the catalog,
+create `/etc/updex/catalogs.d/bos.catalog`:
 
 ```ini
 [Catalog]
@@ -115,12 +160,13 @@ AllowUnsigned=yes
 
 ```sh
 updex catalog list --repo bos
-sudo updex catalog add bos/1password-cli --no-refresh
+sudo updex catalog add bos/1password-gui --no-refresh
 ```
 
-Reboot to activate the image and apply its system configuration. The
-catalog also lists `bos/1password-gui`; install it only on Bazzite. On bOS
-the updex timer stages subsequent updates for the next boot.
+Reboot to activate the image. Use the feature definitions on nano for any
+extension with shared components. Catalog entries install and update one
+image at a time and do not express dependencies. Avoid adding a catalog
+entry for an extension already managed by the nano feature definitions.
 
 The build code is Apache-2.0. Portions adapted from fedora-sysexts are
 credited in `sysext.just` and covered by `LICENSES/MIT.txt`.

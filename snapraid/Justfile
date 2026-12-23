@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 export name := "snapraid"
+export deploy_target := "ucore-nano"
 export target_image := ucore_reference
 export version := "15.0-1.fc45"
 

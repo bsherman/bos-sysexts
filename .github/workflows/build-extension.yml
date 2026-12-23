@@ -10,6 +10,9 @@ on:  # yamllint disable-line rule:truthy
       targets:
         required: true
         type: string
+      publish:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -69,7 +72,9 @@ jobs:
 
   publish:
     name: Publish
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      inputs.publish && github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-26.04
     concurrency:
