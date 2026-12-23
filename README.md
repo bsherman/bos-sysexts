@@ -7,9 +7,9 @@ pinned upstream RPMs as EROFS `.raw` images.
 | --- | --- | --- | --- |
 | `1password-cli` | uCore and Bazzite | `ghcr.io/ublue-os/ucore-minimal:lts` | x86_64, aarch64 |
 | `1password-gui` | Bazzite | `ghcr.io/ublue-os/bazzite:stable` | x86_64 |
-| `dev` | bOS uCore minimal | `ghcr.io/bsherman/bos:ucore-minimal-lts` | x86_64, aarch64 |
-| `debug` | bOS uCore minimal | `ghcr.io/bsherman/bos:ucore-minimal-lts` | x86_64, aarch64 |
-| `tailscale` | bOS uCore minimal | `ghcr.io/bsherman/bos:ucore-minimal-lts` | x86_64, aarch64 |
+| `dev` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `debug` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `tailscale` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 
 Bazzite is currently tested on x86_64 only. The CLI can be used on Bazzite
 when its Fedora release matches the CLI image. Browser integration requires
@@ -18,8 +18,8 @@ the appropriate native messaging setup for your browser.
 `dev` provides GCC and G++, Make, CMake, Ninja, Autotools, ccache and
 Python packaging tools. `debug` provides GDB, strace, ltrace, perf,
 Valgrind and elfutils. They can be installed together or independently.
-The initial Fedora 45 locks are for the minimal image. In particular,
-`dev`'s `glibc-devel` must match the glibc in the base image.
+The Fedora 45 locks are tested against nano. `dev`'s `glibc-devel` must
+match the glibc in the base image.
 
 ## Build and install locally
 
@@ -64,12 +64,12 @@ still require a recipe change.
 
 For `dev`, `debug` and `tailscale`, `packages.<arch>.lock` records the Fedora
 release and each RPM's SHA-256 and HTTPS URL. Resolve the developer and debug
-RPMs against the minimal image's RPM database with weak dependencies off
+RPMs against nano's RPM database with weak dependencies off
 and base packages excluded from the transaction. Use Fedora's updates archive
 when a dependency must match the base. Verify RPM signatures before updating
 the locks, and run `just check-rpm-locks` to compare shared packages. Bump the
 recipe version or revision when changing the payload. Set
-`UCORE_REFERENCE_IMAGE` to build against a different uCore minimal image.
+`UCORE_REFERENCE_IMAGE` to build against a different uCore image.
 
 Successful builds on `main` publish automatically. Pull requests build and
 verify the images without publishing them.

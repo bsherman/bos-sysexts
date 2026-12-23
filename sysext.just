@@ -9,7 +9,7 @@ set allow-duplicate-recipes
 export LC_ALL := "C"
 export output_dir := justfile_directory() / "../dist"
 export contexts_dir := "etc/selinux/targeted/contexts/files"
-ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-minimal-lts")
+ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-nano")
 
 # Build and verify an image for the selected architecture.
 build arch=`uname -m` base_id="":
