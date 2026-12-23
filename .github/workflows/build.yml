@@ -31,6 +31,7 @@ jobs:
       - name: Generate build matrix
         id: targets
         run: |
+          just lint
           just check-rpm-locks
           matrix="$(just ci-matrix)"
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"

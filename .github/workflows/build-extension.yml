@@ -45,26 +45,8 @@ jobs:
           EXTENSION: ${{ inputs.name }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          shopt -s nullglob
-          images=(dist/*.raw)
-          if (( ${#images[@]} != 1 )); then
-            printf 'Expected one built image for %s, got %s\n' \
-              "$EXTENSION" "${#images[@]}" >&2
-            exit 1
-          fi
-          image=${images[0]}
-          filename=${image##*/}
-          published=$(just published-digest "$EXTENSION" "$filename")
-          if [[ -z $published ]]; then
-            printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
-          else
-            digest=$(sha256sum "$image")
-            if [[ $published != "sha256:${digest%% *}" ]]; then
-              printf '::error::%s already exists with different contents. Bump the recipe revision.\n' "$filename"
-              exit 1
-            fi
-            printf '%s already published with identical contents\n' "$filename"
-          fi
+          image=$(just check-published "$EXTENSION" dist/*.raw)
+          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
 
       - name: Upload new image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
@@ -107,4 +89,4 @@ jobs:
         env:
           EXTENSION: ${{ inputs.name }}
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/publish-sysext.sh "$EXTENSION"
+        run: just publish "$EXTENSION" dist
