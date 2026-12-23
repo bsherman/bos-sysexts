@@ -13,7 +13,7 @@ install-package root:
     #!/usr/bin/env bash
     set -euo pipefail
     # Leave system-wide GDB and debuginfod settings to the host.
-    rm -rf -- "$1/etc"
+    rm -rf -- "${1:?}/etc"
 
 [private]
 check-package root:

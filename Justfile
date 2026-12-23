@@ -131,11 +131,10 @@ check-published name image:
 publish name images_dir:
     #!/usr/bin/env bash
     set -euo pipefail
-    shopt -s nullglob
     export LC_ALL=C
 
     name=$1
-    images=("$2/$name"-*.raw)
+    images_dir=$2
     image_pattern="^$name-$RELEASE_VERSION_PATTERN$IMAGE_TARGET_PATTERN"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
@@ -145,39 +144,39 @@ publish name images_dir:
     release_id=$(just release-id "$name")
     assets=$(just release-assets "$release_id")
 
-    # Plan retention across both published and new images before uploading.
+    # Check every architecture before touching the release.
+    new_images=$(just release-builds "$name" "$images_dir" "$assets")
+
+    if [[ -z $release_id ]]; then
+        gh release create "$name" --repo "$GITHUB_REPOSITORY" --draft --latest=false \
+            --title "$name" --notes "Rolling $name sysext release for updex."
+        release_id=$(just release-id "$name")
+        : "${release_id:?Could not find the draft release}"
+    fi
+
+    while IFS= read -r filename; do
+        [[ -n $filename ]] || continue
+        published=$(just asset-digest "$filename" <<< "$assets")
+        # GitHub can leave an empty starter asset after a failed upload.
+        if [[ $published == starter ]]; then
+            gh release delete-asset "$name" "$filename" --repo "$GITHUB_REPOSITORY" --yes
+        fi
+        gh release upload "$name" "$images_dir/$filename" --repo "$GITHUB_REPOSITORY"
+    done <<< "$new_images"
+
+    # Generate the manifest from GitHub's completed assets and their digests.
+    assets=$(just release-assets "$release_id")
+    missing=$(just release-builds "$name" "$images_dir" "$assets")
+    if [[ -n $missing ]]; then
+        printf 'GitHub does not list every verified image for %s\n' "$name" >&2
+        exit 1
+    fi
     while IFS=$'\t' read -r filename digest; do
-        if [[ $filename =~ $image_pattern ]]; then
+        if [[ $filename =~ $image_pattern && $digest != starter ]]; then
             printf '%s\t%s\n' "$filename" "$digest"
         fi
     done <<< "$assets" > "$work/published-images"
-    cp "$work/published-images" "$work/candidates"
-
-    for image in "${images[@]}"; do
-        status=$(just image-status "$name" "$image" "$assets")
-        if [[ $status == new ]]; then
-            digest=$(sha256sum "$image")
-            printf '%s\tsha256:%s\n' "${image##*/}" "${digest%% *}" >> "$work/candidates"
-        fi
-    done
-    just images-to-keep "$work/candidates" > "$work/SHA256SUMS"
-    if [[ ! -s "$work/SHA256SUMS" ]]; then
-        printf 'No release images or build outputs for %s\n' "$name" >&2
-        exit 1
-    fi
-
-    if [[ -z $release_id ]]; then
-        gh release create "$name" --repo "$GITHUB_REPOSITORY" --latest=false \
-            --title "$name" --notes "Rolling $name sysext release for updex."
-    fi
-
-    # Upload images before advertising them in SHA256SUMS.
-    while read -r _checksum filename; do
-        published=$(just asset-digest "$filename" <<< "$assets")
-        if [[ -z $published ]]; then
-            gh release upload "$name" "$2/$filename" --repo "$GITHUB_REPOSITORY"
-        fi
-    done < "$work/SHA256SUMS"
+    just images-to-keep "$work/published-images" > "$work/SHA256SUMS"
 
     # Always check the metadata, even when no images needed uploading.
     for filename in "$name.conf" SHA256SUMS; do
@@ -189,11 +188,57 @@ publish name images_dir:
     done
 
     # Remove old images only after the manifest stops listing them.
-    while IFS=$'\t' read -r filename digest; do
-        if ! grep -Fxq "${digest#sha256:}  $filename" "$work/SHA256SUMS"; then
-            gh release delete-asset "$name" "$filename" --repo "$GITHUB_REPOSITORY" --yes
+    cut -f1 "$work/published-images" | sort > "$work/published-names"
+    cut -d ' ' -f3 "$work/SHA256SUMS" | sort > "$work/retained-names"
+    comm -23 "$work/published-names" "$work/retained-names" > "$work/old-images"
+    while IFS= read -r filename; do
+        gh release delete-asset "$name" "$filename" --repo "$GITHUB_REPOSITORY" --yes
+    done < "$work/old-images"
+
+    draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.draft')
+    if [[ $draft == true ]]; then
+        gh release edit "$name" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+    fi
+
+# Require a checksum from every build; list images missing from the release.
+[private]
+release-builds name images_dir assets:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    name=$1
+    images_dir=$2
+    assets=$3
+    targets=$(just targets)
+    while read -r extension arch; do
+        [[ $extension == "$name" ]] || continue
+        case "$arch" in
+            x86_64) image_arch=x86-64 ;;
+            aarch64) image_arch=arm64 ;;
+            *) printf 'Unsupported architecture: %s\n' "$arch" >&2; exit 1 ;;
+        esac
+        receipt="$images_dir/$arch.sha256"
+        image_pattern="^$name-$RELEASE_VERSION_PATTERN-[0-9]+-$image_arch\.raw$"
+        if [[ ! -r $receipt ]] ||
+            ! read -r checksum filename < "$receipt" ||
+            [[ ! $checksum =~ ^[0-9a-f]{64}$ || ! $filename =~ $image_pattern ]]; then
+            printf 'Missing or invalid build checksum: %s\n' "$receipt" >&2
+            exit 1
         fi
-    done < "$work/published-images"
+        published=$(just asset-digest "$filename" <<< "$assets")
+        case "$published" in
+            "sha256:$checksum") ;;
+            '' | starter)
+                (cd "$images_dir" &&
+                    printf '%s  %s\n' "$checksum" "$filename" | sha256sum --check --quiet)
+                printf '%s\n' "$filename"
+                ;;
+            *)
+                printf '%s does not match the verified build checksum\n' "$filename" >&2
+                exit 1
+                ;;
+        esac
+    done <<< "$targets"
 
 [private]
 image-status name image assets="-":
@@ -215,7 +260,7 @@ image-status name image assets="-":
         assets=$(just release-assets "$release_id")
     fi
     published=$(just asset-digest "$filename" <<< "$assets")
-    if [[ -z $published ]]; then
+    if [[ -z $published || $published == starter ]]; then
         printf '%s\n' new
         exit 0
     fi
@@ -242,7 +287,7 @@ release-assets id:
 
     if [[ -n $1 ]]; then
         gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$1/assets?per_page=100" \
-            --jq '.[] | [.name, (.digest // "-")] | @tsv'
+            --jq '.[] | [.name, (if .state == "starter" then "starter" else .digest // "-" end)] | @tsv'
     fi
 
 [private]
@@ -264,42 +309,59 @@ images-to-keep candidates:
     set -euo pipefail
     export LC_ALL=C
 
-    newest_first=$(sort -t $'\t' -k1,1Vr "$1")
-    declare -A kept=()
-    while IFS=$'\t' read -r filename digest; do
-        [[ $filename =~ $IMAGE_TARGET_PATTERN ]] || continue
-        target=${BASH_REMATCH[0]}
-        count=${kept[$target]:-0}
-        if (( count >= 3 )); then
-            continue
+    filenames=$(cut -f1 "$1")
+    targets=$(while IFS= read -r filename; do
+        if [[ $filename =~ $IMAGE_TARGET_PATTERN ]]; then
+            printf '%s\n' "${BASH_REMATCH[0]}"
         fi
-        if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            printf 'Missing SHA-256 digest for %s\n' "$filename" >&2
-            exit 1
-        fi
-        printf '%s  %s\n' "${digest#sha256:}" "$filename"
-        kept[$target]=$((count + 1))
-    done <<< "$newest_first" | sort -k2
+    done <<< "$filenames" | sort -u)
+
+    while IFS= read -r target; do
+        [[ -n $target ]] || continue
+        newest=$(grep -F -- "$target"$'\t' "$1" | sort -t $'\t' -k1,1Vr | sed -n '1,3p')
+        while IFS=$'\t' read -r filename digest; do
+            if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                printf 'Missing SHA-256 digest for %s\n' "$filename" >&2
+                exit 1
+            fi
+            printf '%s  %s\n' "${digest#sha256:}" "$filename"
+        done <<< "$newest"
+    done <<< "$targets" | sort -k2
 
 [private]
-lint-recipe +args:
+lint-justfile file:
     #!/usr/bin/env bash
     set -euo pipefail
-    just --dry-run "$@" 2>&1 | shellcheck --shell=bash -
 
-# Check Justfile syntax and ShellCheck the release recipes.
+    file=$1
+    just --justfile "$file" --fmt --check
+    parsed=$(just --justfile "$file" --dump --dump-format json)
+    # Just supplies these exports at runtime, outside the rendered recipe.
+    exports=$(jq -r '.assignments[] | select(.export) | "export \(.name)=\"\""' <<< "$parsed")
+    recipes=$(jq -r '.recipes[] |
+        [.name, ([.parameters[] | select(.default == null and .kind != "star")] | length)] |
+        @tsv' <<< "$parsed")
+
+    while IFS=$'\t' read -r recipe required_args; do
+        args=()
+        for ((index = 0; index < required_args; index++)); do
+            args+=(example)
+        done
+        rendered=$(just --justfile "$file" --dry-run "$recipe" "${args[@]}" 2>&1)
+        if ! printf '%s\n%s\n' "$exports" "$rendered" | shellcheck --shell=bash -; then
+            printf 'ShellCheck failed for %s: %s\n' "$file" "$recipe" >&2
+            exit 1
+        fi
+    done <<< "$recipes"
+
+# Lint the workflow YAML and shell recipes, including imported recipes.
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    for file in */Justfile; do
-        just --justfile "$file" --list >/dev/null
-    done
-    for recipe in release-id release-assets asset-digest images-to-keep; do
-        just lint-recipe "$recipe" example
-    done
-    for recipe in check-published image-status publish; do
-        just lint-recipe "$recipe" snapraid example
+    yamllint -s .github/workflows
+    for file in Justfile */Justfile; do
+        just lint-justfile "$file"
     done
 
 [private]

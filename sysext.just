@@ -89,7 +89,7 @@ package-input-digest arch:
 
     case "$1" in
         x86_64)
-            rpm_checksum=${sha256_x86_64}
+            rpm_checksum=${sha256_x86_64:-}
             ;;
         aarch64)
             rpm_checksum=${sha256_aarch64:-}
@@ -168,6 +168,8 @@ stage-packages arch fedora_version digest rootfs base work:
         just download-locked-rpms "$lock" "$fedora_version" "${work}/rpms"
         just stage-locked-rpms "$architecture" "$rootfs" "$reference_root" "${work}/rpms"
     else
+        rpm_file=${rpm_file:?}
+        rpm_base_url=${rpm_base_url:?}
         filename=${rpm_file//ARCH/$architecture}
         rpm_path="$work/package.rpm"
         just download-rpm "$rpm_base_url/$architecture/$filename" "$input_digest" "$rpm_path"

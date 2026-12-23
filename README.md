@@ -69,6 +69,9 @@ CI checks each result against the release. An identical image is left alone;
 different contents under an existing filename fail the build and require a
 revision bump. RPM updates still require a recipe change.
 
+Run `just lint` with `jq`, `shellcheck` and `yamllint` installed to check the
+Justfiles, their shell recipes, and workflow YAML.
+
 For extensions built from locked RPMs, `packages.<arch>.lock` records the
 Fedora release and each RPM's SHA-256 and HTTPS URL. Resolve the developer and debug
 RPMs against nano's RPM database with weak dependencies off
@@ -79,11 +82,12 @@ recipe version or revision when changing the payload. Set
 `UCORE_REFERENCE_IMAGE` to build against a different uCore image.
 
 On `main`, each extension publishes its new images after all its architectures
-pass. Pull requests build and verify the images without publishing them.
+pass and the publisher checks their build checksums. Pull requests build and
+verify the images without publishing them.
 
 Each rolling release is tagged with the extension name and serves its
 `<name>.conf`, `SHA256SUMS`, and versioned `.raw` files. Updex selects images
-by the host's Fedora version and architecture. Releases keep three package
+by the host's Fedora version and architecture. Releases keep up to three package
 revisions per Fedora release and architecture. Bump `revision` in the recipe
 when rebuilding a release with different packaging at the same RPM version.
 
