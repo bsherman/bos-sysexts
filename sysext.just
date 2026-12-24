@@ -165,15 +165,13 @@ lock-rpms arch +packages:
         exit 1
     fi
 
-    work=$(mktemp -d)
+    lock="packages.$architecture.lock"
+    work=$(mktemp -d --tmpdir="$PWD" ".$lock.XXXXXXXX")
     cleanup() {
         if [[ -n ${container:-} ]]; then
             podman rm --force "$container" >/dev/null || true
         fi
         rm -rf -- "$work"
-        if [[ -n ${staged_lock:-} ]]; then
-            rm -f -- "$staged_lock"
-        fi
     }
     trap cleanup EXIT
 
@@ -209,18 +207,27 @@ lock-rpms arch +packages:
     )
     transaction="$work/transaction"
     dnf5 -y "${dnf_options[@]}" install --no-best --store="$transaction" "$@"
-    if ! jq -e '.rpms | length > 0 and all(.action == "Install")' "$transaction/transaction.json" >/dev/null; then
-        printf 'The lock must add packages without changing the nano base\n' >&2
-        exit 1
-    fi
-    packages=$(jq -r '.rpms[].nevra' "$transaction/transaction.json")
-    mapfile -t packages <<< "$packages"
+    # Read the transaction once; only additions belong in an extension.
+    jq -er '.rpms[] | [.action, .nevra, .repo_id, .package_path] | @tsv' \
+        "$transaction/transaction.json" > "$work/selected"
+    packages=()
+    while IFS=$'\t' read -r action package _; do
+        if [[ $action != Install ]]; then
+            printf 'Cannot lock %s: DNF would modify the nano base (%s)\n' "$package" "$action" >&2
+            exit 1
+        fi
+        packages+=("$package")
+    done < "$work/selected"
+
+    # Map each downloaded RPM to its URL in the selected repository.
     dnf5 -q "${dnf_options[@]}" repoquery --available \
         --queryformat '%{repoid}\t%{location}\n' "${packages[@]}" > "$work/locations"
-    jq -r '.rpms[] | [.repo_id, .package_path] | @tsv' "$transaction/transaction.json" \
-        > "$work/selected"
+    declare -A url_by_rpm=()
+    while IFS=$'\t' read -r repo url; do
+        url_by_rpm["$repo/${url##*/}"]=$url
+    done < "$work/locations"
 
-    while IFS=$'\t' read -r repo path; do
+    while IFS=$'\t' read -r _action _package repo path; do
         rpm_path="$transaction/$path"
         filename=${rpm_path##*/}
         if [[ $filename != *."$architecture".rpm && $filename != *.noarch.rpm ]]; then
@@ -229,33 +236,20 @@ lock-rpms arch +packages:
         fi
         repo=${repo#@stored_transaction(}
         repo=${repo%)}
-        # Use the URL from the same repository as the stored transaction.
-        url=
-        while IFS=$'\t' read -r candidate_repo candidate_url; do
-            if [[ $candidate_repo == "$repo" && ${candidate_url##*/} == "$filename" ]]; then
-                url=$candidate_url
-                break
-            fi
-        done < "$work/locations"
+        url=${url_by_rpm["$repo/$filename"]:-}
         if [[ $url != https://* ]]; then
             printf 'No HTTPS URL for %s in %s\n' "$filename" "$repo" >&2
             exit 1
         fi
-        signature=$(rpmkeys --dbpath "$work/keyring" --checksig --verbose "$rpm_path")
-        if ! grep -Eq 'signature, key fingerprint: [[:xdigit:]]+: OK$' <<< "$signature"; then
-            printf 'No verified Fedora signature for %s\n' "$filename" >&2
-            exit 1
-        fi
+        rpmkeys --dbpath "$work/keyring" --define '_pkgverify_level all' --checksig "$rpm_path" >&2
         checksum=$(sha256sum "$rpm_path")
         printf '%s %s\n' "${checksum%% *}" "$url"
     done < "$work/selected" > "$work/entries"
 
-    lock="packages.$architecture.lock"
-    staged_lock=$(mktemp ".$lock.XXXXXXXX")
-    printf '# Fedora %s\n' "$fedora_version" > "$staged_lock"
-    sort -k2,2 "$work/entries" >> "$staged_lock"
-    chmod 0644 "$staged_lock"
-    mv -f -- "$staged_lock" "$lock"
+    printf '# Fedora %s\n' "$fedora_version" > "$work/$lock"
+    sort -k2,2 "$work/entries" >> "$work/$lock"
+    chmod 0644 "$work/$lock"
+    mv -f -- "$work/$lock" "$lock"
 
 [private]
 stage-packages arch fedora_version rootfs base work:
