@@ -11,6 +11,7 @@ pinned upstream RPMs as EROFS `.raw` images.
 | `debug` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `tailscale` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `snapraid` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `smartmontools` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `mergerfs` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 
 The server extensions are tested on bOS nano. The eventual target is uCore
@@ -61,6 +62,12 @@ omits that package. Test the move on a host you can reach without Tailscale.
 `snapraid` and `mergerfs` are independent. They ship the tools and do not
 configure disks, mounts, or timers. The mergerfs RPM comes from the same
 upstream release used by uCore; verify it against the upstream asset digest.
+
+`smartmontools` requires nano's `SYSEXT_LEVEL`. Once its first release is
+published, updex installs it when either
+`smartmontools` or `snapraid` is enabled. The extension provides `smartctl` and
+copies missing `smartd` defaults into `/etc`. It leaves `smartd.service`
+disabled. Review `/etc/smartmontools/smartd.conf` before starting it manually.
 
 ## Install features on nano
 

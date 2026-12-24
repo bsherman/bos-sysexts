@@ -1,0 +1,13 @@
+[Transfer]
+Features=smartmontools snapraid
+Verify=false
+
+[Source]
+Type=url-file
+Path=https://github.com/bsherman/bos-sysexts/releases/download/smartmontools/
+MatchPattern=smartmontools-@v-%w-%a.raw
+
+[Target]
+Type=regular-file
+Path=/var/lib/extensions.d/
+MatchPattern=smartmontools-@v-%w-%a.raw

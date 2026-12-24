@@ -22,6 +22,8 @@ targets:
         'tailscale aarch64' \
         'snapraid x86_64' \
         'snapraid aarch64' \
+        'smartmontools x86_64' \
+        'smartmontools aarch64' \
         'mergerfs x86_64' \
         'mergerfs aarch64'
 
