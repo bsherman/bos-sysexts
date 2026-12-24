@@ -30,6 +30,9 @@ check-package root:
     just check-file "$root/usr/bin/smartctl" 0:0:755
     just check-file "$root/usr/bin/smartd" 0:0:755
     just check-file "$root/usr/lib/systemd/system/smartd.service" 0:0:644
+    just check-file "$root/usr/lib/systemd/system/smartd-start-enabled.service" 0:0:644
+    grep -Fxq 'Upholds=smartd-start-enabled.service' \
+        "$root/usr/lib/systemd/system/multi-user.target.d/10-smartmontools.conf"
     just check-file "$root/usr/share/factory/etc/smartmontools/smartd.conf" 0:0:644
     just check-file "$root/usr/share/factory/etc/sysconfig/smartmontools" 0:0:644
     grep -Fxq 'disable smartd.service' \

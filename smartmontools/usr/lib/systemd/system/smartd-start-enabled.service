@@ -1,0 +1,8 @@
+[Unit]
+Description=Start smartd if enabled after the extension is merged
+After=reload-sysext.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sh -ec 'if systemctl is-enabled --quiet smartd.service; then systemctl --no-block start smartd.service; fi'

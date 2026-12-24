@@ -74,7 +74,8 @@ upstream release used by uCore; verify it against the upstream asset digest.
 published, updex installs it when either
 `smartmontools` or `snapraid` is enabled. The extension provides `smartctl` and
 copies missing `smartd` defaults into `/etc`. It leaves `smartd.service`
-disabled. Review `/etc/smartmontools/smartd.conf` before starting it manually.
+disabled. Review `/etc/smartmontools/smartd.conf`, then run
+`sudo systemctl enable --now smartd.service` if you want monitoring at boot.
 
 `filesystem-tools` adds `duperemove`, exFAT tools and F2FS tools. It requires
 nano's sysext level and leaves the base tools for ext4, XFS and Btrfs in place.
