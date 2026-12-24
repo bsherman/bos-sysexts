@@ -159,10 +159,15 @@ publish name images_dir:
     just images-to-keep "$work/candidates" > "$work/planned"
 
     if [[ -z $release_id ]]; then
-        gh release create "$name" --repo "$GITHUB_REPOSITORY" --draft --latest=false \
-            --title "$name" --notes "Rolling $name sysext release for updex."
-        release_id=$(just release-id "$name")
-        : "${release_id:?Could not find the draft release}"
+        # A new draft may not show up in the release list yet.
+        release_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$name" -f name="$name" \
+            -f body="Rolling $name sysext release for updex." \
+            -F draft=true -f make_latest=false --jq '.id')
+        if [[ ! $release_id =~ ^[0-9]+$ ]]; then
+            printf 'GitHub did not return a release ID for %s\n' "$name" >&2
+            exit 1
+        fi
     fi
 
     # An old rerun must not upload images that would immediately be pruned.
@@ -382,6 +387,25 @@ lint:
     yamllint -s .github/workflows
     for file in Justfile */Justfile; do
         just lint-justfile "$file"
+    done
+    just check-feature-transfers
+
+# Keep the checked-in updex transfers in sync with the catalog definitions.
+[private]
+check-feature-transfers:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    for transfer in sysupdate.bos.d/*.transfer; do
+        filename=${transfer##*/}
+        extension=${filename%.transfer}
+        catalog=$(just catalog "$extension")
+        transfer_without_features=$(sed '/^Features=/d' "$transfer")
+        if ! diff -u --label "$extension.conf" --label "$transfer" \
+            <(printf '%s\n' "$catalog") <(printf '%s\n' "$transfer_without_features"); then
+            printf '%s must match its catalog definition apart from Features=\n' "$transfer" >&2
+            exit 1
+        fi
     done
 
 [private]

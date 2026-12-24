@@ -3,19 +3,19 @@
 System extensions for [bOS](https://github.com/bsherman/bos), packaged from
 pinned upstream RPMs as EROFS `.raw` images.
 
-| Extension | bOS hosts | Build reference | Architectures |
+| Extension | Supported target | Build reference | Architectures |
 | --- | --- | --- | --- |
-| `1password-cli` | uCore and Bazzite | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `1password-cli` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `1password-gui` | Bazzite | `ghcr.io/ublue-os/bazzite:stable` | x86_64 |
-| `dev` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `debug` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `tailscale` | bOS uCore nano and minimal | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `dev` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `debug` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `tailscale` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `snapraid` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `mergerfs` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 
-Bazzite is currently tested on x86_64 only. The CLI can be used on Bazzite
-when its Fedora release matches the CLI image. Browser integration requires
-the appropriate native messaging setup for your browser.
+The server extensions are tested on bOS nano. The eventual target is uCore
+stable on x86_64 and aarch64. `1password-gui` is tested on Bazzite and
+requires native messaging setup for browser integration.
 
 `dev` provides GCC and G++, Make, CMake, Ninja, Autotools, ccache and
 Python packaging tools. `debug` provides GDB, strace, ltrace, perf,
@@ -62,7 +62,29 @@ omits that package. Test the move on a host you can reach without Tailscale.
 configure disks, mounts, or timers. The mergerfs RPM comes from the same
 upstream release used by uCore; verify it against the upstream asset digest.
 
-## CI and publishing with updex
+## Install features on nano
+
+The files in `sysupdate.bos.d/` start disabled. Install them under
+`/usr/local` for the prototype. Updex stores feature enablement under `/etc`.
+
+```sh
+sudo install -d /usr/local/lib/sysupdate.bos.d
+sudo install -m 0644 sysupdate.bos.d/*.feature sysupdate.bos.d/*.transfer \
+    /usr/local/lib/sysupdate.bos.d/
+updex features list --component bos
+sudo updex features enable snapraid --component bos --now --no-refresh
+```
+
+Reboot to activate the staged images. The updex timer stages subsequent
+updates for the next boot. To refresh the definitions, repeat the copy and
+remove any bOS definition files that are no longer in this directory.
+
+If you used the catalog on nano, record the enabled features and move
+`/etc/sysupdate.catalog-bos.d/` and `/etc/updex/catalogs.d/bos.catalog`
+aside. Same-named catalog definitions take precedence. Leave the installed
+images and links in place, then enable the same features again as shown above.
+
+## CI and publishing
 
 Pushes, PRs, manual runs, and the daily schedule build all supported targets.
 CI checks each result against the release. An identical image is left alone;
@@ -103,8 +125,10 @@ For the one-time cutover from `.rN` filenames, move the old bOS images out of
 previous symlink targets until the new images have booted successfully. Updex
 can otherwise pick an old filename over the new one at the same RPM version.
 
-Once the releases exist, add `/etc/updex/catalogs.d/bos.catalog` if your host
-doesn't already ship it:
+## Install through the catalog
+
+Use the catalog for `1password-gui` on Bazzite. All releases also publish a
+catalog `.conf` for manual setup. Create `/etc/updex/catalogs.d/bos.catalog`:
 
 ```ini
 [Catalog]
@@ -115,12 +139,11 @@ AllowUnsigned=yes
 
 ```sh
 updex catalog list --repo bos
-sudo updex catalog add bos/1password-cli --no-refresh
+sudo updex catalog add bos/1password-gui --no-refresh
 ```
 
-Reboot to activate the image and apply its system configuration. The
-catalog also lists `bos/1password-gui`; install it only on Bazzite. On bOS
-the updex timer stages subsequent updates for the next boot.
+Reboot to activate the image. If you use the catalog on nano, keep each
+extension under just one install method.
 
 The build code is Apache-2.0. Portions adapted from fedora-sysexts are
 credited in `sysext.just` and covered by `LICENSES/MIT.txt`.
