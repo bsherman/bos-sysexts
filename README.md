@@ -12,6 +12,7 @@ pinned upstream RPMs as EROFS `.raw` images.
 | `tailscale` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `snapraid` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `smartmontools` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `filesystem-tools` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `mergerfs` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 
 The server extensions are tested on bOS nano. The eventual target is uCore
@@ -68,6 +69,9 @@ published, updex installs it when either
 `smartmontools` or `snapraid` is enabled. The extension provides `smartctl` and
 copies missing `smartd` defaults into `/etc`. It leaves `smartd.service`
 disabled. Review `/etc/smartmontools/smartd.conf` before starting it manually.
+
+`filesystem-tools` adds `duperemove`, exFAT tools and F2FS tools. It requires
+nano's sysext level and leaves the base tools for ext4, XFS and Btrfs in place.
 
 ## Install features on nano
 
