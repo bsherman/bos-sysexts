@@ -25,75 +25,38 @@ targets:
         'mergerfs x86_64' \
         'mergerfs aarch64'
 
-# Describe each extension once and validate that its components are available.
-[private]
-deployments:
+# Generate the GitHub Actions matrix from the supported targets.
+ci-matrix:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    targets=$(just targets)
-    extensions=$(cut -d ' ' -f1 <<< "$targets" | sort -u)
-    for extension in $extensions; do
-        deployment=$(env -u components -u component_only -u require_ucore_level -u release_id \
-            just --justfile "$extension/Justfile" deployment)
-        architectures=$(grep -F "$extension " <<< "$targets" | cut -d ' ' -f2 | jq -R . | jq -s .)
-        jq -c --argjson architectures "$architectures" '. + {architectures: $architectures}' <<< "$deployment"
-    done | jq -es '
-        INDEX(.name) as $extensions |
-        if all(.[]; . as $extension |
-            all(.components[]; $extensions[.] as $component |
-                $component != null and $component.name != $extension.name and
-                $component.target == $extension.target and ($component.components | length == 0) and
-                ($extension.architectures - $component.architectures | length == 0)))
-        then .
-        else error("Components must exist, have no components of their own, and support the same target and architectures")
-        end'
+    targets="$(just targets)"
 
-# Generate the GitHub Actions matrices in publish order.
-ci-matrix group="all":
-    #!/usr/bin/env bash
-    set -euo pipefail
+    while read -r extension architecture; do
+        case "${architecture}" in
+            x86_64)
+                runner=ubuntu-26.04
+                ;;
+            aarch64)
+                runner=ubuntu-26.04-arm
+                ;;
+            *)
+                printf 'No CI runner configured for %s (%s)\n' \
+                    "${extension}" "${architecture}" >&2
+                exit 1
+                ;;
+        esac
 
-    just deployments | jq -c --arg group "$1" '
-        [.[].components[]] as $components |
-        map(.name as $name |
-            select($group == "all" or
-                ($group == "component" and ($components | index($name) != null)) or
-                ($group == "dependent" and (.components | length > 0)) or
-                ($group == "standalone" and (.components | length == 0) and ($components | index($name) == null))) |
-            {name, targets: ({include: [.architectures[] |
-                {arch: ., runner: (if . == "x86_64" then "ubuntu-26.04"
-                    elif . == "aarch64" then "ubuntu-26.04-arm"
-                    else error("Unknown architecture: " + .) end)}]} | tojson)}
-        )'
-
-# Render disabled feature definitions and their transfers into a new directory.
-features destination target="ucore-nano":
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    destination=$1
-    target=$2
-    case "$target" in
-        ucore-nano | bazzite) ;;
-        *) printf 'Unknown deploy target: %s\n' "$target" >&2; exit 1 ;;
-    esac
-    definitions=$(just deployments | jq -r --arg target "$target" '
-        map(select(.target == $target)) as $extensions |
-        $extensions[] | .name as $name |
-        [$name, (if .component_only then "no" else "yes" end),
-            ([$extensions[] | select((.components | index($name)) != null) | .name] | join(" "))] | @tsv')
-    mkdir -- "$destination"
-    while IFS=$'\t' read -r extension selectable dependents; do
-        [[ -n $extension ]] || continue
-        if [[ $selectable == yes ]]; then
-            printf '[Feature]\nDescription=%s sysext\nEnabled=false\n' "$extension" > "$destination/$extension.feature"
-            dependents="$extension${dependents:+ $dependents}"
-        fi
-        if [[ -n $dependents ]]; then
-            just --justfile "$extension/Justfile" transfer "$dependents" > "$destination/$extension.transfer"
-        fi
-    done <<< "$definitions"
+        jq -nc \
+            --arg name "${extension}" \
+            --arg arch "${architecture}" \
+            --arg runner "${runner}" \
+            '{name: $name, arch: $arch, runner: $runner}'
+    done <<< "${targets}" | jq -cs '
+        group_by(.name) | map({
+            name: .[0].name,
+            targets: ({include: map(del(.name))} | tojson)
+        })'
 
 # Two extensions that share a Fedora RPM must ship the same build of it.
 check-rpm-locks extension="":
@@ -196,10 +159,15 @@ publish name images_dir:
     just images-to-keep "$work/candidates" > "$work/planned"
 
     if [[ -z $release_id ]]; then
-        gh release create "$name" --repo "$GITHUB_REPOSITORY" --draft --latest=false \
-            --title "$name" --notes "Rolling $name sysext release for updex."
-        release_id=$(just wait-for-release "$name")
-        : "${release_id:?Could not find the draft release}"
+        # A new draft may not show up in the release list yet.
+        release_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$name" -f name="$name" \
+            -f body="Rolling $name sysext release for updex." \
+            -F draft=true -f make_latest=false --jq '.id')
+        if [[ ! $release_id =~ ^[0-9]+$ ]]; then
+            printf 'GitHub did not return a release ID for %s\n' "$name" >&2
+            exit 1
+        fi
     fi
 
     # An old rerun must not upload images that would immediately be pruned.
@@ -338,24 +306,6 @@ release-id name:
         jq -r --arg tag "$1" '.[] | select(.tag_name == $tag) | .id'
 
 [private]
-wait-for-release name:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    for delay in 0 1 2 4 8; do
-        if (( delay > 0 )); then
-            sleep "$delay"
-        fi
-        release_id=$(just release-id "$1")
-        if [[ -n $release_id ]]; then
-            printf '%s\n' "$release_id"
-            exit 0
-        fi
-    done
-    printf 'Draft release %s did not appear in the release list\n' "$1" >&2
-    exit 1
-
-[private]
 release-assets id:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -437,6 +387,25 @@ lint:
     yamllint -s .github/workflows
     for file in Justfile */Justfile; do
         just lint-justfile "$file"
+    done
+    just check-feature-transfers
+
+# Keep the checked-in updex transfers in sync with the catalog definitions.
+[private]
+check-feature-transfers:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    for transfer in sysupdate.bos.d/*.transfer; do
+        filename=${transfer##*/}
+        extension=${filename%.transfer}
+        catalog=$(just catalog "$extension")
+        transfer_without_features=$(sed '/^Features=/d' "$transfer")
+        if ! diff -u --label "$extension.conf" --label "$transfer" \
+            <(printf '%s\n' "$catalog") <(printf '%s\n' "$transfer_without_features"); then
+            printf '%s must match its catalog definition apart from Features=\n' "$transfer" >&2
+            exit 1
+        fi
     done
 
 [private]

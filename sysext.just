@@ -47,9 +47,6 @@ build arch=`uname -m`:
     reference_root="$(podman mount "${container}")"
     target_info="$(just target-info "${architecture}" "${reference_root}")"
     read -r fedora_version image_arch <<< "${target_info}"
-    if [[ -n ${components:-} ]]; then
-        just stage-components "$architecture" "$fedora_version" "$reference_root" "$work"
-    fi
     just stage-packages "${architecture}" "${fedora_version}" \
         "${rootfs}" "${reference_root}" "${work}"
     just install-package "${rootfs}"
@@ -57,19 +54,9 @@ build arch=`uname -m`:
     # systemd-sysext uses these fields to decide whether to merge the image.
     metadata_dir="${rootfs}/usr/lib/extension-release.d"
     install -d "${metadata_dir}"
-    metadata="${metadata_dir}/extension-release.${name}"
-    printf '%s\n' "ID=${release_id:-_any}" > "$metadata"
-    if [[ ${require_ucore_level:-no} == yes ]]; then
-        level="ucore-${fedora_version}"
-        if ! grep -Fxq "SYSEXT_LEVEL=$level" "$reference_root/usr/lib/os-release"; then
-            printf 'Reference image %s must declare SYSEXT_LEVEL=%s\n' "$target_image" "$level" >&2
-            exit 1
-        fi
-        printf 'SYSEXT_LEVEL=%s\n' "$level" >> "$metadata"
-    else
-        printf 'VERSION_ID=%s\n' "$fedora_version" >> "$metadata"
-    fi
-    printf 'ARCHITECTURE=%s\n' "$image_arch" >> "$metadata"
+    printf '%s\n' "ID=${release_id:-_any}" \
+        "VERSION_ID=${fedora_version}" "ARCHITECTURE=${image_arch}" \
+        > "${metadata_dir}/extension-release.${name}"
     if [[ -d "${rootfs}/usr/lib/systemd/system" ]]; then
         printf '%s\n' 'EXTENSION_RELOAD_MANAGER=1' >> "${metadata_dir}/extension-release.${name}"
     fi
@@ -163,27 +150,6 @@ target-info arch base:
     printf '%s %s\n' "${fedora_version}" "${image_arch}"
 
 [private]
-stage-components arch fedora_version base work:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    repo=$(dirname "$PWD")
-    just --justfile "$repo/Justfile" deployments >/dev/null
-    for component in ${components:-}; do
-        recipe="$repo/$component/Justfile"
-        work="$4/components/$component"
-        rootfs="$work/rootfs"
-        mkdir -p "$rootfs"
-        env -u bundle -u revision -u rpm_name \
-            just --justfile "$recipe" stage-packages "$1" "$2" "$rootfs" "$3" "$work"
-        just --justfile "$recipe" install-package "$rootfs"
-        just --justfile "$recipe" check-package "$rootfs"
-        env -u replaces_rpm just --justfile "$recipe" check-tree "$rootfs" "$3" "$work/paths"
-        # The disposable reference is now the base plus this component.
-        cp -a "$rootfs/usr/." "$3/usr/"
-    done
-
-[private]
 stage-packages arch fedora_version rootfs base work:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -199,9 +165,7 @@ stage-packages arch fedora_version rootfs base work:
         exit 1
     fi
     just download-locked-rpms "$lock" "$fedora_version" "${work}/rpms"
-    shopt -s nullglob
-    just stage-locked-rpms "$architecture" "$rootfs" "$reference_root" \
-        "$work/rpms" "$work"/components/*/rpms/*.rpm
+    just stage-locked-rpms "$architecture" "$rootfs" "$reference_root" "${work}/rpms"
 
     if [[ -d usr ]]; then
         cp -R usr "${rootfs}/"
@@ -238,20 +202,14 @@ download-locked-rpms lock fedora_version destination:
     done < <(tail -n +2 "$lock")
 
 [private]
-stage-locked-rpms arch rootfs base rpm_dir *component_rpms:
+stage-locked-rpms arch rootfs base rpm_dir:
     #!/usr/bin/env bash
     set -euo pipefail
     architecture=$1
     rootfs=$2
     reference_root=$3
-    shopt -s nullglob
     rpms=("$4"/*.rpm)
-    shift 4
 
-    if (( ${#rpms[@]} == 0 )); then
-        printf '%s has no RPMs in its lock\n' "$name" >&2
-        exit 1
-    fi
     if [[ ${bundle:-} != yes ]]; then
         if (( ${#rpms[@]} != 1 )); then
             printf '%s must lock exactly one RPM\n' "$name" >&2
@@ -259,7 +217,7 @@ stage-locked-rpms arch rootfs base rpm_dir *component_rpms:
         fi
         just check-rpm-version "${rpms[0]}"
     fi
-    just check-rpm-transaction "$reference_root" "$@" "${rpms[@]}"
+    just check-rpm-transaction "$reference_root" "${rpms[@]}"
     for rpm_path in "${rpms[@]}"; do
         just check-rpm-payload "$rpm_path" "$architecture"
         just stage-rpm "$rpm_path" "$rootfs"
@@ -456,17 +414,8 @@ verify image:
     fi
 
     grep -Fxq "ID=${release_id:-_any}" "${metadata}"
-    fedora_version=${BASH_REMATCH[1]}
+    grep -Fxq "VERSION_ID=${BASH_REMATCH[1]}" "$metadata"
     grep -Fxq "ARCHITECTURE=${BASH_REMATCH[2]}" "$metadata"
-    if [[ ${require_ucore_level:-no} == yes ]]; then
-        grep -Fxq "SYSEXT_LEVEL=ucore-$fedora_version" "$metadata"
-        if grep -q '^VERSION_ID=' "$metadata"; then
-            printf 'VERSION_ID would allow hosts without the required SYSEXT_LEVEL\n' >&2
-            exit 1
-        fi
-    else
-        grep -Fxq "VERSION_ID=$fedora_version" "$metadata"
-    fi
     if [[ -d "${work}/usr/lib/systemd/system" ]]; then
         grep -Fxq 'EXTENSION_RELOAD_MANAGER=1' "$metadata"
     fi
@@ -502,37 +451,9 @@ check-link file target:
 
 # Render the transfer definition consumed by updex catalog.
 catalog:
-    @just transfer
-
-[private]
-deployment:
     #!/usr/bin/env bash
-    set -euo pipefail
-
-    case "$deploy_target" in
-        ucore-nano | bazzite) ;;
-        *) printf 'Invalid deploy target for %s: %s\n' "$name" "$deploy_target" >&2; exit 1 ;;
-    esac
-    if [[ ${require_ucore_level:-no} == yes &&
-          ( "$deploy_target" != ucore-nano || ${release_id:-_any} != fedora ) ]]; then
-        printf '%s needs a Fedora ID and a nano deploy target to require the uCore level\n' "$name" >&2
-        exit 1
-    fi
-    jq -nc --arg name "$name" --arg target "$deploy_target" --arg components "${components:-}" \
-        --arg component_only "${component_only:-no}" \
-        '{name: $name, target: $target, component_only: ($component_only == "yes"),
-          components: ($components | [splits("[[:space:]]+") | select(length > 0)] | unique)}'
-
-[private]
-transfer features="":
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    printf '[Transfer]\n'
-    if [[ -n $1 ]]; then
-        printf 'Features=%s\n' "$1"
-    fi
     cat <<EOF
+    [Transfer]
     Verify=false
 
     [Source]
