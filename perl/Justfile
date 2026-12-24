@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export name := "perl"
+export target_image := ucore_reference
+export version := "2026.12.24-1"
+export bundle := "yes"
+export require_ucore_level := "yes"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Leave site-local groff settings to the host, as dev and debug do.
+    rm -r -- "${1:?}/etc/groff"
+    rmdir "$1/etc"
+
+[private]
+check-package root:
+    @just check-file "$1/usr/bin/perl" 0:0:755
+    @just check-link "$1/usr/bin/soelim" soelim.groff
+
+[private]
+check-runtime rootfs base:
+    @just run-with-reference "$1" "$2" 'perl -MIO::Socket::SSL -MData::Dumper -MGetopt::Long -e "print qq(Perl runtime OK\n)"; groff --version'

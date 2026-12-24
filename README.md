@@ -9,6 +9,7 @@ pinned upstream RPMs as EROFS `.raw` images.
 | `1password-gui` | Bazzite | `ghcr.io/ublue-os/bazzite:stable` | x86_64 |
 | `dev` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `debug` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `perl` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `tailscale` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `snapraid` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `smartmontools` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
@@ -23,6 +24,10 @@ Python packaging tools. `debug` provides GDB, strace, ltrace, perf,
 Valgrind and elfutils. They can be installed together or independently.
 The Fedora 45 locks are tested against nano. `dev`'s `glibc-devel` must
 match the glibc in the base image.
+
+`perl` is a shared component for the developer tools. Its first release
+ships the same Perl RPMs and `groff-base` already in `dev` and `debug`.
+Those features still ship their own copies until the component is published.
 
 ## Build and install locally
 

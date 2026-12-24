@@ -18,6 +18,8 @@ targets:
         'dev aarch64' \
         'debug x86_64' \
         'debug aarch64' \
+        'perl x86_64' \
+        'perl aarch64' \
         'tailscale x86_64' \
         'tailscale aarch64' \
         'snapraid x86_64' \
