@@ -22,6 +22,8 @@ targets:
         'perl aarch64' \
         'tailscale x86_64' \
         'tailscale aarch64' \
+        'rclone x86_64' \
+        'rclone aarch64' \
         'snapraid x86_64' \
         'snapraid aarch64' \
         'smartmontools x86_64' \

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export name := "rclone"
+export target_image := ucore_reference
+export version := "1.76.1-6.fc45"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    @true
+
+[private]
+check-package root:
+    @just check-file "$1/usr/bin/rclone" 0:0:755
+
+[private]
+check-runtime rootfs base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # shellcheck disable=SC2016
+    just run-with-reference "$1" "$2" '
+        rclone version
+        work=$(mktemp -d)
+        printf "rclone smoke test\n" > "$work/source"
+        rclone copyto --config /dev/null "$work/source" "$work/destination"
+        cmp "$work/source" "$work/destination"
+    '
