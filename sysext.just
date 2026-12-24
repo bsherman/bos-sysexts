@@ -11,7 +11,7 @@ set allow-duplicate-recipes
 export LC_ALL := "C"
 export output_dir := justfile_directory() / "../dist"
 export contexts_dir := "etc/selinux/targeted/contexts/files"
-ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-nano")
+export ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-nano")
 
 # Build and verify an image for the selected architecture.
 build arch=`uname -m`:
@@ -148,6 +148,114 @@ target-info arch base:
     fi
 
     printf '%s %s\n' "${fedora_version}" "${image_arch}"
+
+# Resolve against the existing RPM database without upgrading the base.
+lock-rpms arch +packages:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    architecture=$1
+    shift
+    if [[ $EUID != 0 ]]; then
+        printf 'Run with sudo or podman unshare\n' >&2
+        exit 1
+    fi
+    if [[ $target_image != "$ucore_reference" ]]; then
+        printf 'RPM lock resolution is only supported for nano extensions\n' >&2
+        exit 1
+    fi
+
+    work=$(mktemp -d)
+    cleanup() {
+        if [[ -n ${container:-} ]]; then
+            podman rm --force "$container" >/dev/null || true
+        fi
+        rm -rf -- "$work"
+        if [[ -n ${staged_lock:-} ]]; then
+            rm -f -- "$staged_lock"
+        fi
+    }
+    trap cleanup EXIT
+
+    reference_image_id=$(just pull-reference "$architecture")
+    container=$(podman create "$reference_image_id" true)
+    reference_root=$(podman mount "$container")
+    target_info=$(just target-info "$architecture" "$reference_root")
+    read -r fedora_version _ <<< "$target_info"
+    key="$reference_root/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-$fedora_version-primary"
+    rpm --dbpath "$work/keyring" --import "$key"
+
+    install_root="$work/root"
+    mkdir -p "$install_root/usr/share"
+    cp -a "$reference_root/usr/share/rpm" "$install_root/usr/share/"
+    base_packages=$(rpm --dbpath "$install_root/usr/share/rpm" -qa --qf '%{NAME}\n' | sort -u | paste -sd,)
+    if [[ -z $base_packages ]]; then
+        printf 'The nano reference RPM database is empty\n' >&2
+        exit 1
+    fi
+    fedora_url="https://dl.fedoraproject.org/pub/fedora/linux/releases/$fedora_version/Everything/$architecture/os/"
+    archive_url="https://fedoraproject-updates-archive.fedoraproject.org/fedora/$fedora_version/$architecture/"
+    dnf_options=(
+        --installroot="$install_root"
+        --releasever="$fedora_version"
+        --forcearch="$architecture"
+        --setopt=reposdir=/dev/null
+        --setopt=install_weak_deps=False
+        --repofrompath="fedora,$fedora_url"
+        --repofrompath="updates-archive,$archive_url"
+        --setopt=updates-archive.cost=10000
+        --setopt="fedora.excludepkgs=$base_packages"
+        --setopt="updates-archive.excludepkgs=$base_packages"
+    )
+    transaction="$work/transaction"
+    dnf5 -y "${dnf_options[@]}" install --no-best --store="$transaction" "$@"
+    if ! jq -e '.rpms | length > 0 and all(.action == "Install")' "$transaction/transaction.json" >/dev/null; then
+        printf 'The lock must add packages without changing the nano base\n' >&2
+        exit 1
+    fi
+    packages=$(jq -r '.rpms[].nevra' "$transaction/transaction.json")
+    mapfile -t packages <<< "$packages"
+    dnf5 -q "${dnf_options[@]}" repoquery --available \
+        --queryformat '%{repoid}\t%{location}\n' "${packages[@]}" > "$work/locations"
+    jq -r '.rpms[] | [.repo_id, .package_path] | @tsv' "$transaction/transaction.json" \
+        > "$work/selected"
+
+    while IFS=$'\t' read -r repo path; do
+        rpm_path="$transaction/$path"
+        filename=${rpm_path##*/}
+        if [[ $filename != *."$architecture".rpm && $filename != *.noarch.rpm ]]; then
+            printf 'Unexpected RPM architecture: %s\n' "$filename" >&2
+            exit 1
+        fi
+        repo=${repo#@stored_transaction(}
+        repo=${repo%)}
+        # Use the URL from the same repository as the stored transaction.
+        url=
+        while IFS=$'\t' read -r candidate_repo candidate_url; do
+            if [[ $candidate_repo == "$repo" && ${candidate_url##*/} == "$filename" ]]; then
+                url=$candidate_url
+                break
+            fi
+        done < "$work/locations"
+        if [[ $url != https://* ]]; then
+            printf 'No HTTPS URL for %s in %s\n' "$filename" "$repo" >&2
+            exit 1
+        fi
+        signature=$(rpmkeys --dbpath "$work/keyring" --checksig --verbose "$rpm_path")
+        if ! grep -Eq 'signature, key fingerprint: [[:xdigit:]]+: OK$' <<< "$signature"; then
+            printf 'No verified Fedora signature for %s\n' "$filename" >&2
+            exit 1
+        fi
+        checksum=$(sha256sum "$rpm_path")
+        printf '%s %s\n' "${checksum%% *}" "$url"
+    done < "$work/selected" > "$work/entries"
+
+    lock="packages.$architecture.lock"
+    staged_lock=$(mktemp ".$lock.XXXXXXXX")
+    printf '# Fedora %s\n' "$fedora_version" > "$staged_lock"
+    sort -k2,2 "$work/entries" >> "$staged_lock"
+    chmod 0644 "$staged_lock"
+    mv -f -- "$staged_lock" "$lock"
 
 [private]
 stage-packages arch fedora_version rootfs base work:

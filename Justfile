@@ -108,6 +108,17 @@ build name arch=`uname -m`:
 
     just --justfile "${recipe_file}" build "${architecture}"
 
+# Resolve and verify a Fedora RPM lock against the extension's nano reference.
+lock-rpms name arch +packages:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    extension=$1
+    architecture=$2
+    shift 2
+    recipe_file=$(just extension-justfile "$extension")
+    just --justfile "$recipe_file" lock-rpms "$architecture" "$@"
+
 # Verify an existing raw image.
 verify name image:
     #!/usr/bin/env bash
