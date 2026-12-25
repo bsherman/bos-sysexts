@@ -3,6 +3,7 @@
 export name := "filesystem-tools"
 export target_image := ucore_reference
 export version := "2026.12.24-1"
+export fedora_packages := "duperemove exfatprogs f2fs-tools"
 export bundle := "yes"
 export require_ucore_level := "yes"
 

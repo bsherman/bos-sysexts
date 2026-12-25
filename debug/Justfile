@@ -3,6 +3,7 @@
 export name := "debug"
 export target_image := ucore_reference
 export version := "2026.12.23-1"
+export fedora_packages := "gdb strace ltrace perf valgrind elfutils"
 export bundle := "yes"
 export release_id := "fedora"
 

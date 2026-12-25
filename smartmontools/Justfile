@@ -3,6 +3,7 @@
 export name := "smartmontools"
 export target_image := ucore_reference
 export version := "7.5-11.fc45"
+export fedora_packages := "smartmontools"
 export rpm_epoch := "1"
 export require_ucore_level := "yes"
 # Satisfy Fedora's RPM dependency without shipping its SELinux module.

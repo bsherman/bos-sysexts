@@ -124,12 +124,13 @@ the locks, and run `just check-rpm-locks` to compare shared packages. Bump the
 recipe version or revision when changing the payload. Set
 `UCORE_REFERENCE_IMAGE` to build against a different uCore image.
 
-To resolve a Fedora lock for a nano extension, pass its requested packages
-to `lock-rpms`. Use the same package list for both architectures:
+Nano extensions built from Fedora RPMs list the packages they want in
+`fedora_packages` in their Justfile. After changing that list, or when nano
+moves to a newer glibc, update both locks:
 
 ```sh
-podman unshare just lock-rpms snapraid x86_64 snapraid
-podman unshare just lock-rpms snapraid aarch64 snapraid
+podman unshare just lock-rpms dev x86_64
+podman unshare just lock-rpms dev aarch64
 ```
 
 This requires DNF 5. It resolves against nano's RPM database, verifies each

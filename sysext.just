@@ -158,13 +158,16 @@ target-info arch base:
 
     printf '%s %s\n' "${fedora_version}" "${image_arch}"
 
-# Resolve against the existing RPM database without upgrading the base.
-lock-rpms arch +packages:
+# Lock the extension's fedora_packages without upgrading the base.
+lock-rpms arch:
     #!/usr/bin/env bash
     set -euo pipefail
 
     architecture=$1
-    shift
+    if [[ -z ${fedora_packages:-} ]]; then
+        printf '%s has no fedora_packages to lock\n' "$name" >&2
+        exit 1
+    fi
     if [[ $EUID != 0 ]]; then
         printf 'Run with sudo or podman unshare\n' >&2
         exit 1
@@ -192,12 +195,12 @@ lock-rpms arch +packages:
     key="$reference_root/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-$fedora_version-primary"
     rpm --dbpath "$work/keyring" --import "$key"
 
-    just resolve-rpms "$architecture" "$fedora_version" "$reference_root" "$work" "$@"
+    just resolve-rpms "$architecture" "$fedora_version" "$reference_root" "$work"
     just write-rpm-lock "$architecture" "$fedora_version" "$work" "$lock"
 
 # Download the RPMs that DNF would add to nano, and list their URLs.
 [private]
-resolve-rpms arch fedora_version base work +packages:
+resolve-rpms arch fedora_version base work:
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -205,7 +208,7 @@ resolve-rpms arch fedora_version base work +packages:
     fedora_version=$2
     reference_root=$3
     work=$4
-    shift 4
+    read -ra requested_packages <<< "${fedora_packages:?}"
 
     # Resolve against a copy of nano's RPM database.
     install_root="$work/root"
@@ -232,7 +235,8 @@ resolve-rpms arch fedora_version base work +packages:
         --setopt="fedora.excludepkgs=$base_packages"
         --setopt="updates-archive.excludepkgs=$base_packages"
     )
-    dnf5 -y "${dnf_options[@]}" install --no-best --store="$work/transaction" "$@"
+    dnf5 -y "${dnf_options[@]}" install --no-best --store="$work/transaction" \
+        "${requested_packages[@]}"
 
     transaction="$work/transaction/transaction.json"
     mapfile -t packages < <(jq -r '.rpms[]?.nevra' "$transaction")
