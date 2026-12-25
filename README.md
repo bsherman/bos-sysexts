@@ -71,11 +71,13 @@ configure disks, mounts, or timers. The mergerfs RPM comes from the same
 upstream release used by uCore; verify it against the upstream asset digest.
 
 `smartmontools` requires nano's `SYSEXT_LEVEL`. Once its first release is
-published, updex installs it when either
-`smartmontools` or `snapraid` is enabled. The extension provides `smartctl` and
-copies missing `smartd` defaults into `/etc`. It leaves `smartd.service`
-disabled. Review `/etc/smartmontools/smartd.conf`, then run
-`sudo systemctl enable --now smartd.service` if you want monitoring at boot.
+published, updex installs it when either `smartmontools` or `snapraid` is
+enabled. The extension provides `smartctl` and copies missing `smartd` defaults
+into `/etc`. It leaves `smartd.service` disabled. For monitoring, review
+`/etc/smartmontools/smartd.conf`, then run
+`sudo systemctl enable --now smartd.service`. To turn it off, use
+`sudo systemctl disable --now smartd.service`; systemd restarts it after a
+plain `stop`.
 
 `filesystem-tools` adds `duperemove`, exFAT tools and F2FS tools. It requires
 nano's sysext level and leaves the base tools for ext4, XFS and Btrfs in place.
