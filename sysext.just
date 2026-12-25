@@ -183,6 +183,22 @@ lock-rpms arch +packages:
     key="$reference_root/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-$fedora_version-primary"
     rpm --dbpath "$work/keyring" --import "$key"
 
+    just resolve-rpms "$architecture" "$fedora_version" "$reference_root" "$work" "$@"
+    just write-rpm-lock "$architecture" "$fedora_version" "$work" "$lock"
+
+# Download the RPMs that DNF would add to nano, and list their URLs.
+[private]
+resolve-rpms arch fedora_version base work +packages:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    architecture=$1
+    fedora_version=$2
+    reference_root=$3
+    work=$4
+    shift 4
+
+    # Resolve against a copy of nano's RPM database.
     install_root="$work/root"
     mkdir -p "$install_root/usr/share"
     cp -a "$reference_root/usr/share/rpm" "$install_root/usr/share/"
@@ -191,6 +207,8 @@ lock-rpms arch +packages:
         printf 'The nano reference RPM database is empty\n' >&2
         exit 1
     fi
+
+    # Never replace a package that nano already has.
     fedora_url="https://dl.fedoraproject.org/pub/fedora/linux/releases/$fedora_version/Everything/$architecture/os/"
     archive_url="https://fedoraproject-updates-archive.fedoraproject.org/fedora/$fedora_version/$architecture/"
     dnf_options=(
@@ -205,46 +223,49 @@ lock-rpms arch +packages:
         --setopt="fedora.excludepkgs=$base_packages"
         --setopt="updates-archive.excludepkgs=$base_packages"
     )
-    transaction="$work/transaction"
-    dnf5 -y "${dnf_options[@]}" install --no-best --store="$transaction" "$@"
-    # Read the transaction once; only additions belong in an extension.
-    jq -er '.rpms[] | [.action, .nevra, .repo_id, .package_path] | @tsv' \
-        "$transaction/transaction.json" > "$work/selected"
-    packages=()
-    while IFS=$'\t' read -r action package _; do
-        if [[ $action != Install ]]; then
-            printf 'Cannot lock %s: DNF would modify the nano base (%s)\n' "$package" "$action" >&2
-            exit 1
-        fi
-        packages+=("$package")
-    done < "$work/selected"
+    dnf5 -y "${dnf_options[@]}" install --no-best --store="$work/transaction" "$@"
 
-    # Map each downloaded RPM to its URL in the selected repository.
+    transaction="$work/transaction/transaction.json"
+    mapfile -t packages < <(jq -r '.rpms[]?.nevra' "$transaction")
+    if (( ${#packages[@]} == 0 )); then
+        printf 'Nothing to lock: DNF selected no packages\n' >&2
+        exit 1
+    fi
+    if ! jq -e '.rpms | all(.action == "Install")' "$transaction" >/dev/null; then
+        printf 'Cannot lock: nano already has a requested package, or DNF would change its base\n' >&2
+        exit 1
+    fi
+
+    # Sorting puts the main Fedora repository ahead of the updates archive.
     dnf5 -q "${dnf_options[@]}" repoquery --available \
-        --queryformat '%{repoid}\t%{location}\n' "${packages[@]}" > "$work/locations"
-    declare -A url_by_rpm=()
-    while IFS=$'\t' read -r repo url; do
-        url_by_rpm["$repo/${url##*/}"]=$url
-    done < "$work/locations"
+        --queryformat '%{location}\n' "${packages[@]}" | sort > "$work/urls"
 
-    while IFS=$'\t' read -r _action _package repo path; do
-        rpm_path="$transaction/$path"
+# Check the downloaded RPMs and replace the lock only if they all pass.
+[private]
+write-rpm-lock arch fedora_version work lock:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    architecture=$1
+    fedora_version=$2
+    work=$3
+    lock=$4
+
+    for rpm_path in "$work"/transaction/packages/*.rpm; do
         filename=${rpm_path##*/}
         if [[ $filename != *."$architecture".rpm && $filename != *.noarch.rpm ]]; then
             printf 'Unexpected RPM architecture: %s\n' "$filename" >&2
             exit 1
         fi
-        repo=${repo#@stored_transaction(}
-        repo=${repo%)}
-        url=${url_by_rpm["$repo/$filename"]:-}
-        if [[ $url != https://* ]]; then
-            printf 'No HTTPS URL for %s in %s\n' "$filename" "$repo" >&2
+        rpmkeys --dbpath "$work/keyring" --define '_pkgverify_level all' --checksig "$rpm_path" >&2
+
+        if ! url=$(grep -m1 -F "/$filename" "$work/urls") || [[ $url != https://* ]]; then
+            printf 'No HTTPS URL for %s\n' "$filename" >&2
             exit 1
         fi
-        rpmkeys --dbpath "$work/keyring" --define '_pkgverify_level all' --checksig "$rpm_path" >&2
         checksum=$(sha256sum "$rpm_path")
         printf '%s %s\n' "${checksum%% *}" "$url"
-    done < "$work/selected" > "$work/entries"
+    done > "$work/entries"
 
     printf '# Fedora %s\n' "$fedora_version" > "$work/$lock"
     sort -k2,2 "$work/entries" >> "$work/$lock"
