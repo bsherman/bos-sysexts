@@ -1,0 +1,4 @@
+# Fedora 45
+6c2236a99152629eff2a36203c5666ec9fff2589b9c783d65cf28e25b99b35be https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/d/duperemove-0.15.2-4.fc45.aarch64.rpm
+4a33c0bfa312c699880dd1883c8003e81f96f6949f9a8564dcc1107726a8c78c https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/f/f2fs-tools-1.16.0-11.fc45.aarch64.rpm
+44bf5713cb0996df9c7125ec418a951a1f1e5f18408b5f6219481fa6b4eef1d2 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/exfatprogs-1.4.5-1.fc45.aarch64.rpm

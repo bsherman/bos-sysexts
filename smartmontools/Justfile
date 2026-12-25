@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export name := "smartmontools"
+export target_image := ucore_reference
+export version := "7.5-11.fc45"
+export rpm_epoch := "1"
+export require_ucore_level := "yes"
+# Satisfy Fedora's RPM dependency without shipping its SELinux module.
+export transaction_only_rpm := "smartmontools-selinux-" + version + ".noarch.rpm"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    factory="$root/usr/share/factory/etc"
+    install -d "$factory"
+    mv "$root/etc/smartmontools" "$root/etc/sysconfig" "$factory/"
+    rmdir "$root/etc" "$root/var/lib/smartmontools" "$root/var/lib" "$root/var"
+
+    # Extensions merge after systemd plans the boot, so WantedBy= is missed.
+    sed -i 's/^WantedBy=/UpheldBy=/' "$root/usr/lib/systemd/system/smartd.service"
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    just check-file "$root/usr/bin/smartctl" 0:0:755
+    just check-file "$root/usr/bin/smartd" 0:0:755
+    just check-file "$root/usr/lib/systemd/system/smartd.service" 0:0:644
+    grep -Fxq 'UpheldBy=multi-user.target' "$root/usr/lib/systemd/system/smartd.service"
+    just check-file "$root/usr/share/factory/etc/smartmontools/smartd.conf" 0:0:644
+    just check-file "$root/usr/share/factory/etc/sysconfig/smartmontools" 0:0:644
+    grep -Fxq 'disable smartd.service' \
+        "$root/usr/lib/systemd/system-preset/00-bos-smartmontools.preset"
+    test ! -e "$root/usr/share/selinux/packages/targeted/smartmon.pp.bz2"
+
+[private]
+check-runtime rootfs base:
+    @just run-with-reference "$1" "$2" 'smartctl --version; smartd --version'

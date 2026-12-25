@@ -9,8 +9,12 @@ pinned upstream RPMs as EROFS `.raw` images.
 | `1password-gui` | Bazzite | `ghcr.io/ublue-os/bazzite:stable` | x86_64 |
 | `dev` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `debug` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `perl` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `tailscale` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `rclone` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `snapraid` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `smartmontools` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+| `filesystem-tools` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 | `mergerfs` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
 
 The server extensions are tested on bOS nano. The eventual target is uCore
@@ -22,6 +26,10 @@ Python packaging tools. `debug` provides GDB, strace, ltrace, perf,
 Valgrind and elfutils. They can be installed together or independently.
 The Fedora 45 locks are tested against nano. `dev`'s `glibc-devel` must
 match the glibc in the base image.
+
+`perl` is a shared component for the developer tools. Its first release
+ships the same Perl RPMs and `groff-base` already in `dev` and `debug`.
+Those features still ship their own copies until the component is published.
 
 ## Build and install locally
 
@@ -61,6 +69,18 @@ omits that package. Test the move on a host you can reach without Tailscale.
 `snapraid` and `mergerfs` are independent. They ship the tools and do not
 configure disks, mounts, or timers. The mergerfs RPM comes from the same
 upstream release used by uCore; verify it against the upstream asset digest.
+
+`smartmontools` requires nano's `SYSEXT_LEVEL`. Once its first release is
+published, updex installs it when either `smartmontools` or `snapraid` is
+enabled. The extension provides `smartctl` and copies missing `smartd` defaults
+into `/etc`. It leaves `smartd.service` disabled. For monitoring, review
+`/etc/smartmontools/smartd.conf`, then run
+`sudo systemctl enable --now smartd.service`. To turn it off, use
+`sudo systemctl disable --now smartd.service`; systemd restarts it after a
+plain `stop`.
+
+`filesystem-tools` adds `duperemove`, exFAT tools and F2FS tools. It requires
+nano's sysext level and leaves the base tools for ext4, XFS and Btrfs in place.
 
 ## Install features on nano
 
