@@ -54,11 +54,20 @@ build arch=`uname -m`:
     # systemd-sysext uses these fields to decide whether to merge the image.
     metadata_dir="${rootfs}/usr/lib/extension-release.d"
     install -d "${metadata_dir}"
-    printf '%s\n' "ID=${release_id:-_any}" \
-        "VERSION_ID=${fedora_version}" "ARCHITECTURE=${image_arch}" \
-        > "${metadata_dir}/extension-release.${name}"
+    metadata="${metadata_dir}/extension-release.${name}"
+    if [[ ${require_ucore_level:-no} == yes ]]; then
+        level="ucore-$fedora_version"
+        if ! grep -Fxq "SYSEXT_LEVEL=$level" "$reference_root/usr/lib/os-release"; then
+            printf '%s must declare SYSEXT_LEVEL=%s\n' "$target_image" "$level" >&2
+            exit 1
+        fi
+        printf '%s\n' 'ID=fedora' "SYSEXT_LEVEL=$level" "ARCHITECTURE=$image_arch" > "$metadata"
+    else
+        printf '%s\n' "ID=${release_id:-_any}" \
+            "VERSION_ID=$fedora_version" "ARCHITECTURE=$image_arch" > "$metadata"
+    fi
     if [[ -d "${rootfs}/usr/lib/systemd/system" ]]; then
-        printf '%s\n' 'EXTENSION_RELOAD_MANAGER=1' >> "${metadata_dir}/extension-release.${name}"
+        printf '%s\n' 'EXTENSION_RELOAD_MANAGER=1' >> "$metadata"
     fi
     just check-tree "${rootfs}" "${reference_root}" "${work}/paths"
 
@@ -208,18 +217,27 @@ stage-locked-rpms arch rootfs base rpm_dir:
     architecture=$1
     rootfs=$2
     reference_root=$3
-    rpms=("$4"/*.rpm)
+    rpm_dir=$4
+    payload_rpms=()
+    transaction_rpms=()
+    for rpm_path in "$rpm_dir"/*.rpm; do
+        just check-rpm-payload "$rpm_path" "$architecture"
+        transaction_rpms+=("$rpm_path")
+        if [[ -n ${transaction_only_rpm:-} && ${rpm_path##*/} == "$transaction_only_rpm" ]]; then
+            continue
+        fi
+        payload_rpms+=("$rpm_path")
+    done
 
     if [[ ${bundle:-} != yes ]]; then
-        if (( ${#rpms[@]} != 1 )); then
-            printf '%s must lock exactly one RPM\n' "$name" >&2
+        if (( ${#payload_rpms[@]} != 1 )); then
+            printf '%s must ship exactly one RPM\n' "$name" >&2
             exit 1
         fi
-        just check-rpm-version "${rpms[0]}"
+        just check-rpm-version "${payload_rpms[0]}"
     fi
-    just check-rpm-transaction "$reference_root" "${rpms[@]}"
-    for rpm_path in "${rpms[@]}"; do
-        just check-rpm-payload "$rpm_path" "$architecture"
+    just check-rpm-transaction "$reference_root" "${transaction_rpms[@]}"
+    for rpm_path in "${payload_rpms[@]}"; do
         just stage-rpm "$rpm_path" "$rootfs"
     done
 
@@ -235,7 +253,7 @@ stage-locked-rpms arch rootfs base rpm_dir:
 check-rpm-version rpm:
     #!/usr/bin/env bash
     set -euo pipefail
-    expected="${rpm_name:-$name} 0 $version"
+    expected="${rpm_name:-$name} ${rpm_epoch:-0} $version"
     actual=$(rpm -qp --nosignature --qf '%{NAME} %{EPOCHNUM} %{VERSION}-%{RELEASE}' "$1")
     if [[ "$actual" != "$expected" ]]; then
         printf 'Unexpected RPM metadata: expected %s, got %s\n' "$expected" "$actual" >&2
@@ -413,9 +431,20 @@ verify image:
         exit 1
     fi
 
-    grep -Fxq "ID=${release_id:-_any}" "${metadata}"
-    grep -Fxq "VERSION_ID=${BASH_REMATCH[1]}" "$metadata"
-    grep -Fxq "ARCHITECTURE=${BASH_REMATCH[2]}" "$metadata"
+    fedora_version=${BASH_REMATCH[1]}
+    image_arch=${BASH_REMATCH[2]}
+    if [[ ${require_ucore_level:-no} == yes ]]; then
+        grep -Fxq 'ID=fedora' "$metadata"
+        grep -Fxq "SYSEXT_LEVEL=ucore-$fedora_version" "$metadata"
+        if grep -q '^VERSION_ID=' "$metadata"; then
+            printf 'VERSION_ID must be absent when the image requires a sysext level\n' >&2
+            exit 1
+        fi
+    else
+        grep -Fxq "ID=${release_id:-_any}" "$metadata"
+        grep -Fxq "VERSION_ID=$fedora_version" "$metadata"
+    fi
+    grep -Fxq "ARCHITECTURE=$image_arch" "$metadata"
     if [[ -d "${work}/usr/lib/systemd/system" ]]; then
         grep -Fxq 'EXTENSION_RELOAD_MANAGER=1' "$metadata"
     fi
