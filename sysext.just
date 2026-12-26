@@ -230,23 +230,25 @@ resolve-rpms arch fedora_version base work:
         exit 1
     fi
 
-    # Never replace a package that nano already has.
-    fedora_url="https://dl.fedoraproject.org/pub/fedora/linux/releases/$fedora_version/Everything/$architecture/os/"
-    archive_url="https://fedoraproject-updates-archive.fedoraproject.org/fedora/$fedora_version/$architecture/"
+    fedora_repo="fedora,https://dl.fedoraproject.org/pub/fedora/linux/releases/$fedora_version/Everything/$architecture/os/"
+    archive_repo="updates-archive,https://fedoraproject-updates-archive.fedoraproject.org/fedora/$fedora_version/$architecture/"
     dnf_options=(
         --installroot="$install_root"
         --releasever="$fedora_version"
         --forcearch="$architecture"
         --setopt=reposdir=/dev/null
-        --setopt=install_weak_deps=False
-        --repofrompath="fedora,$fedora_url"
-        --repofrompath="updates-archive,$archive_url"
+    )
+    # Never replace a package that nano already has.
+    install_options=(
+        --repofrompath="$fedora_repo"
+        --repofrompath="$archive_repo"
         --setopt=updates-archive.cost=10000
+        --setopt=install_weak_deps=False
         --setopt="fedora.excludepkgs=$base_packages"
         --setopt="updates-archive.excludepkgs=$base_packages"
     )
-    dnf5 -y "${dnf_options[@]}" install --no-best --store="$work/transaction" \
-        "${requested_packages[@]}"
+    dnf5 -y "${dnf_options[@]}" "${install_options[@]}" install --no-best \
+        --store="$work/transaction" "${requested_packages[@]}"
 
     transaction="$work/transaction/transaction.json"
     if ! jq -e '.rpms | length > 0' "$transaction" >/dev/null; then
@@ -258,12 +260,12 @@ resolve-rpms arch fedora_version base work:
         exit 1
     fi
 
-    # Look up each URL in the repository that DNF took the RPM from.
-    for repo in fedora updates-archive; do
-        mapfile -t packages < <(jq -r --arg repo "@stored_transaction($repo)" \
+    # Look up each URL only in the repository that DNF took the RPM from.
+    for repo in "$fedora_repo" "$archive_repo"; do
+        mapfile -t packages < <(jq -r --arg repo "@stored_transaction(${repo%%,*})" \
             '.rpms[] | select(.repo_id == $repo) | .nevra' "$transaction")
         if (( ${#packages[@]} > 0 )); then
-            dnf5 -q "${dnf_options[@]}" repoquery --repo="$repo" --available \
+            dnf5 -q "${dnf_options[@]}" --repofrompath="$repo" repoquery --available \
                 --queryformat '%{location}\n' "${packages[@]}"
         fi
     done > "$work/urls"
