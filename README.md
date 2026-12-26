@@ -101,11 +101,18 @@ Reboot to activate the staged images. The updex timer stages subsequent
 updates for the next boot. To refresh the definitions, repeat the copy and
 remove any bOS definition files that are no longer in this directory.
 
-Before updating `dev` or `debug` from `2026.12.23-1`, boot a nano image whose
-`/usr/lib/os-release` has `SYSEXT_LEVEL`, then copy the current definitions.
-With older definitions, updex installs the new image without `perl`. `updex
-rollback` cannot cross this change, because `perl` has no older version to
-return to. To go back, disable the feature and install the old image locally.
+Before updating `dev` or `debug` from `2026.12.23-1`, boot a nano image with
+`SYSEXT_LEVEL=ucore-45` in `/usr/lib/os-release`, then copy the current
+definitions. With older definitions, updex installs the new image without
+`perl`. Keep a copy of the old image: `updex features rollback` cannot cross
+this change, because `perl` has no older version. To go back, for example
+with `dev`, point its link at the saved copy and reboot:
+
+```sh
+sudo updex features disable dev --component bos
+sudo ln -sfn /var/lib/saved/dev-2026.12.23-1-45-x86-64.raw \
+    /var/lib/extensions/dev.raw
+```
 
 If you used the catalog on nano, record the enabled features and move
 `/etc/sysupdate.catalog-bos.d/` and `/etc/updex/catalogs.d/bos.catalog`
