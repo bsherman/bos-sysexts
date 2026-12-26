@@ -47,6 +47,10 @@ build arch=`uname -m`:
     reference_root="$(podman mount "${container}")"
     target_info="$(just target-info "${architecture}" "${reference_root}")"
     read -r fedora_version image_arch <<< "${target_info}"
+    for extension in ${required_sysexts:-}; do
+        just add-required-sysext "$extension" "$architecture" "$fedora_version" \
+            "$reference_root" "$work"
+    done
     just stage-packages "${architecture}" "${fedora_version}" \
         "${rootfs}" "${reference_root}" "${work}"
     just install-package "${rootfs}"
@@ -157,6 +161,30 @@ target-info arch base:
     fi
 
     printf '%s %s\n' "${fedora_version}" "${image_arch}"
+
+# Add another sysext to the disposable reference, as it would be on the host.
+# The build then fails if this extension ships any of the same files.
+[private]
+add-required-sysext extension arch fedora_version base work:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    recipe_file="../$1/Justfile"
+    architecture=$2
+    fedora_version=$3
+    reference_root=$4
+    work="$5/$1"
+    rootfs="$work/rootfs"
+
+    mkdir -p "$rootfs"
+    just --justfile "$recipe_file" stage-packages "$architecture" "$fedora_version" \
+        "$rootfs" "$reference_root" "$work"
+    just --justfile "$recipe_file" install-package "$rootfs"
+    just check-tree "$rootfs" "$reference_root" "$work/paths"
+    cp -a "$rootfs/usr/." "$reference_root/usr/"
+
+    # Record the RPMs so this extension's dependency check can find them.
+    rpm --root "$reference_root" --dbpath /usr/share/rpm \
+        -U --justdb --noscripts --notriggers --nosignature --ignorearch "$work"/rpms/*.rpm
 
 [private]
 stage-packages arch fedora_version rootfs base work:
