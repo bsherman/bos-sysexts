@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
+      dependent_matrix: ${{ steps.targets.outputs.dependent_matrix }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -33,7 +34,9 @@ jobs:
         id: targets
         run: |
           matrix="$(just ci-matrix)"
+          dependent_matrix="$(just ci-matrix yes)"
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+          printf 'dependent_matrix=%s\n' "$dependent_matrix" >> "$GITHUB_OUTPUT"
 
   lint:
     name: Lint Sysexts
@@ -63,6 +66,22 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.get-targets.outputs.matrix) }}
+    permissions:
+      # The reusable workflow grants write only to its publish job.
+      contents: write
+    uses: ./.github/workflows/build-extension.yml
+    with:
+      name: ${{ matrix.name }}
+      targets: ${{ matrix.targets }}
+
+  # Publish dev and debug after the perl sysext they need.
+  dependent-extension:
+    name: ${{ matrix.name }}
+    needs: [get-targets, extension]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.get-targets.outputs.dependent_matrix) }}
     permissions:
       # The reusable workflow grants write only to its publish job.
       contents: write
