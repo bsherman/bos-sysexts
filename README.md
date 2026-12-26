@@ -27,9 +27,11 @@ Valgrind and elfutils. They can be installed together or independently.
 The Fedora 45 locks are tested against nano. `dev`'s `glibc-devel` must
 match the glibc in the base image.
 
-`perl` is a shared component for the developer tools. Its first release
-ships the same Perl RPMs and `groff-base` already in `dev` and `debug`.
-Those features still ship their own copies until the component is published.
+`perl` holds the Perl runtime and `groff-base` that `dev` and `debug` share.
+It has no feature of its own: enabling `dev` or `debug` installs it. The
+catalog has no such link, so catalog users must add `bos/perl` themselves
+alongside `bos/dev` or `bos/debug`. For a local install, copy all the images.
+All three require nano's `SYSEXT_LEVEL`.
 
 ## Build and install locally
 

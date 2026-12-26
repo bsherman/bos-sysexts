@@ -2,9 +2,10 @@
 
 export name := "dev"
 export target_image := ucore_reference
-export version := "2026.12.23-1"
+export version := "2026.12.26-1"
 export bundle := "yes"
-export release_id := "fedora"
+export require_ucore_level := "yes"
+export required_sysexts := "perl"
 
 import '../sysext.just'
 
@@ -51,6 +52,9 @@ check-runtime rootfs base:
         CCACHE_DIR="$work/cache" ccache g++ main.cc -o smoke-cxx
         test "$(./smoke-cxx)" = ok
         autoconf --version >/dev/null
+        # Automake loads modules from both perl and dev.
+        automake --version >/dev/null
+        perl -Mthreads -MThread::Queue -MFile::Copy -e 1
         python3 -m virtualenv --no-download venv
         ./venv/bin/python -m pip --version
     '
