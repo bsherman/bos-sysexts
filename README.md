@@ -151,10 +151,12 @@ podman unshare just lock-rpms dev aarch64
 `dev` and `debug` leave out whatever the `perl` lock already has. When Perl
 changes, lock `perl` first, then `dev` and `debug`.
 
-This requires DNF 5. It resolves against nano's RPM database, verifies each
-download with the Fedora key from nano, and replaces only the requested
-architecture's lock. Review the RPM versions and bump the recipe version
-or revision if the payload changes.
+This requires DNF 5 and `jq` on a bootc or atomic Fedora host, such as nano.
+On regular Fedora it fails, because the RPM database is in a different place.
+The recipe resolves against nano's RPM database, verifies each download with
+the Fedora key from nano, and replaces only the requested architecture's lock.
+Review the RPM versions and bump the recipe version or revision if the payload
+changes.
 
 On `main`, each extension publishes its new images after all its architectures
 pass and the publisher checks their build checksums. Pull requests build and

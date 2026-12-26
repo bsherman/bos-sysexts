@@ -249,8 +249,7 @@ resolve-rpms arch fedora_version base work:
         "${requested_packages[@]}"
 
     transaction="$work/transaction/transaction.json"
-    mapfile -t packages < <(jq -r '.rpms[]?.nevra' "$transaction")
-    if (( ${#packages[@]} == 0 )); then
+    if ! jq -e '.rpms | length > 0' "$transaction" >/dev/null; then
         printf 'Nothing to lock: DNF selected no packages\n' >&2
         exit 1
     fi
@@ -259,9 +258,15 @@ resolve-rpms arch fedora_version base work:
         exit 1
     fi
 
-    # Sorting puts the main Fedora repository ahead of the updates archive.
-    dnf5 -q "${dnf_options[@]}" repoquery --available \
-        --queryformat '%{location}\n' "${packages[@]}" | sort > "$work/urls"
+    # Look up each URL in the repository that DNF took the RPM from.
+    for repo in fedora updates-archive; do
+        mapfile -t packages < <(jq -r --arg repo "@stored_transaction($repo)" \
+            '.rpms[] | select(.repo_id == $repo) | .nevra' "$transaction")
+        if (( ${#packages[@]} > 0 )); then
+            dnf5 -q "${dnf_options[@]}" repoquery --repo="$repo" --available \
+                --queryformat '%{location}\n' "${packages[@]}"
+        fi
+    done > "$work/urls"
 
 # Check the downloaded RPMs and replace the lock only if they all pass.
 [private]
@@ -282,12 +287,13 @@ write-rpm-lock arch fedora_version work lock:
         fi
         rpmkeys --dbpath "$work/keyring" --define '_pkgverify_level all' --checksig "$rpm_path" >&2
 
-        if ! url=$(grep -m1 -F "/$filename" "$work/urls") || [[ $url != https://* ]]; then
-            printf 'No HTTPS URL for %s\n' "$filename" >&2
+        mapfile -t urls < <(grep -F "/$filename" "$work/urls")
+        if (( ${#urls[@]} != 1 )) || [[ ${urls[0]} != https://* ]]; then
+            printf 'Expected one HTTPS URL for %s, found %s\n' "$filename" "${#urls[@]}" >&2
             exit 1
         fi
         checksum=$(sha256sum "$rpm_path")
-        printf '%s %s\n' "${checksum%% *}" "$url"
+        printf '%s %s\n' "${checksum%% *}" "${urls[0]}"
     done > "$work/entries"
 
     printf '# Fedora %s\n' "$fedora_version" > "$work/$lock"
