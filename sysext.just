@@ -179,6 +179,7 @@ add-required-sysext extension arch fedora_version base work:
     just --justfile "$recipe_file" stage-packages "$architecture" "$fedora_version" \
         "$rootfs" "$reference_root" "$work"
     just --justfile "$recipe_file" install-package "$rootfs"
+    just check-tree "$rootfs" "$reference_root" "$work/paths"
     cp -a "$rootfs/usr/." "$reference_root/usr/"
 
     # Record the RPMs so this extension's dependency check can find them.

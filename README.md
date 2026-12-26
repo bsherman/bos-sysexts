@@ -30,8 +30,8 @@ match the glibc in the base image.
 `perl` holds the Perl runtime and `groff-base` that `dev` and `debug` share.
 It has no feature of its own: enabling `dev` or `debug` installs it. The
 catalog has no such link, so catalog users must add `bos/perl` themselves
-alongside `bos/dev` or `bos/debug`. For a local install, copy all the images.
-All three require nano's `SYSEXT_LEVEL`.
+alongside `bos/dev` or `bos/debug`. For a local install, build and copy `perl`
+along with the image you want. All three require nano's `SYSEXT_LEVEL`.
 
 ## Build and install locally
 
@@ -100,6 +100,12 @@ sudo updex features enable snapraid --component bos --now --no-refresh
 Reboot to activate the staged images. The updex timer stages subsequent
 updates for the next boot. To refresh the definitions, repeat the copy and
 remove any bOS definition files that are no longer in this directory.
+
+Before updating `dev` or `debug` from `2026.12.23-1`, boot a nano image whose
+`/usr/lib/os-release` has `SYSEXT_LEVEL`, then copy the current definitions.
+With older definitions, updex installs the new image without `perl`. `updex
+rollback` cannot cross this change, because `perl` has no older version to
+return to. To go back, disable the feature and install the old image locally.
 
 If you used the catalog on nano, record the enabled features and move
 `/etc/sysupdate.catalog-bos.d/` and `/etc/updex/catalogs.d/bos.catalog`
