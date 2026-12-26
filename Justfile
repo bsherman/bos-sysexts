@@ -33,14 +33,21 @@ targets:
         'mergerfs x86_64' \
         'mergerfs aarch64'
 
-# Generate the GitHub Actions matrix from the supported targets.
-ci-matrix:
+# Generate a GitHub Actions matrix. Extensions that need another sysext get
+# their own matrix, so CI can publish them after it.
+ci-matrix dependent="no":
     #!/usr/bin/env bash
     set -euo pipefail
 
     targets="$(just targets)"
 
     while read -r extension architecture; do
+        needs_sysext=no
+        if grep -q '^export required_sysexts' "$extension/Justfile"; then
+            needs_sysext=yes
+        fi
+        [[ $needs_sysext == "$1" ]] || continue
+
         case "${architecture}" in
             x86_64)
                 runner=ubuntu-26.04
