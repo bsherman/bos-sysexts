@@ -139,6 +139,25 @@ the locks, and run `just check-rpm-locks` to compare shared packages. Bump the
 recipe version or revision when changing the payload. Set
 `UCORE_REFERENCE_IMAGE` to build against a different uCore image.
 
+Nano extensions built from Fedora RPMs list the packages they want in
+`fedora_packages` in their Justfile. After changing that list, or when nano
+moves to a newer glibc, update both locks:
+
+```sh
+podman unshare just lock-rpms dev x86_64
+podman unshare just lock-rpms dev aarch64
+```
+
+`dev` and `debug` leave out whatever the `perl` lock already has. When Perl
+changes, lock `perl` first, then `dev` and `debug`.
+
+This requires DNF 5 and `jq` on a bootc or atomic Fedora host, such as nano.
+On regular Fedora it fails, because the RPM database is in a different place.
+The recipe resolves against nano's RPM database, verifies each download with
+the Fedora key from nano, and replaces only the requested architecture's lock.
+Review the RPM versions and bump the recipe version or revision if the payload
+changes.
+
 On `main`, each extension publishes its new images after all its architectures
 pass and the publisher checks their build checksums. Pull requests build and
 verify the images without publishing them.

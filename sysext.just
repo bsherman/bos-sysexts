@@ -11,7 +11,7 @@ set allow-duplicate-recipes
 export LC_ALL := "C"
 export output_dir := justfile_directory() / "../dist"
 export contexts_dir := "etc/selinux/targeted/contexts/files"
-ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-nano")
+export ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-nano")
 
 # Build and verify an image for the selected architecture.
 build arch=`uname -m`:
@@ -161,6 +161,147 @@ target-info arch base:
     fi
 
     printf '%s %s\n' "${fedora_version}" "${image_arch}"
+
+# Lock the extension's fedora_packages without upgrading the base.
+lock-rpms arch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    architecture=$1
+    if [[ -z ${fedora_packages:-} ]]; then
+        printf '%s has no fedora_packages to lock\n' "$name" >&2
+        exit 1
+    fi
+    if [[ $EUID != 0 ]]; then
+        printf 'Run with sudo or podman unshare\n' >&2
+        exit 1
+    fi
+    if [[ $target_image != "$ucore_reference" ]]; then
+        printf 'RPM lock resolution is only supported for nano extensions\n' >&2
+        exit 1
+    fi
+
+    lock="packages.$architecture.lock"
+    work=$(mktemp -d --tmpdir="$PWD" ".$lock.XXXXXXXX")
+    cleanup() {
+        if [[ -n ${container:-} ]]; then
+            podman rm --force "$container" >/dev/null || true
+        fi
+        rm -rf -- "$work"
+    }
+    trap cleanup EXIT
+
+    reference_image_id=$(just pull-reference "$architecture")
+    container=$(podman create "$reference_image_id" true)
+    reference_root=$(podman mount "$container")
+    target_info=$(just target-info "$architecture" "$reference_root")
+    read -r fedora_version _ <<< "$target_info"
+    key="$reference_root/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-$fedora_version-primary"
+    rpm --dbpath "$work/keyring" --import "$key"
+
+    # Leave out packages that a required sysext already provides.
+    for extension in ${required_sysexts:-}; do
+        just add-required-sysext "$extension" "$architecture" "$fedora_version" \
+            "$reference_root" "$work"
+    done
+
+    just resolve-rpms "$architecture" "$fedora_version" "$reference_root" "$work"
+    just write-rpm-lock "$architecture" "$fedora_version" "$work" "$lock"
+
+# Download the RPMs that DNF would add to nano, and list their URLs.
+[private]
+resolve-rpms arch fedora_version base work:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    architecture=$1
+    fedora_version=$2
+    reference_root=$3
+    work=$4
+    read -ra requested_packages <<< "${fedora_packages:?}"
+
+    # Resolve against a copy of nano's RPM database.
+    install_root="$work/root"
+    mkdir -p "$install_root/usr/share"
+    cp -a "$reference_root/usr/share/rpm" "$install_root/usr/share/"
+    base_packages=$(rpm --dbpath "$install_root/usr/share/rpm" -qa --qf '%{NAME}\n' | sort -u | paste -sd,)
+    if [[ -z $base_packages ]]; then
+        printf 'The nano reference RPM database is empty\n' >&2
+        exit 1
+    fi
+
+    fedora_repo="fedora,https://dl.fedoraproject.org/pub/fedora/linux/releases/$fedora_version/Everything/$architecture/os/"
+    archive_repo="updates-archive,https://fedoraproject-updates-archive.fedoraproject.org/fedora/$fedora_version/$architecture/"
+    dnf_options=(
+        --installroot="$install_root"
+        --releasever="$fedora_version"
+        --forcearch="$architecture"
+        --setopt=reposdir=/dev/null
+    )
+    # Never replace a package that nano already has.
+    install_options=(
+        --repofrompath="$fedora_repo"
+        --repofrompath="$archive_repo"
+        --setopt=updates-archive.cost=10000
+        --setopt=install_weak_deps=False
+        --setopt="fedora.excludepkgs=$base_packages"
+        --setopt="updates-archive.excludepkgs=$base_packages"
+    )
+    dnf5 -y "${dnf_options[@]}" "${install_options[@]}" install --no-best \
+        --store="$work/transaction" "${requested_packages[@]}"
+
+    transaction="$work/transaction/transaction.json"
+    if ! jq -e '.rpms | length > 0' "$transaction" >/dev/null; then
+        printf 'Nothing to lock: DNF selected no packages\n' >&2
+        exit 1
+    fi
+    if ! jq -e '.rpms | all(.action == "Install")' "$transaction" >/dev/null; then
+        printf 'Cannot lock: DNF would touch a package from nano or a required sysext\n' >&2
+        exit 1
+    fi
+
+    # Look up each URL only in the repository that DNF took the RPM from.
+    for repo in "$fedora_repo" "$archive_repo"; do
+        mapfile -t packages < <(jq -r --arg repo "@stored_transaction(${repo%%,*})" \
+            '.rpms[] | select(.repo_id == $repo) | .nevra' "$transaction")
+        if (( ${#packages[@]} > 0 )); then
+            dnf5 -q "${dnf_options[@]}" --repofrompath="$repo" repoquery --available \
+                --queryformat '%{location}\n' "${packages[@]}"
+        fi
+    done > "$work/urls"
+
+# Check the downloaded RPMs and replace the lock only if they all pass.
+[private]
+write-rpm-lock arch fedora_version work lock:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    architecture=$1
+    fedora_version=$2
+    work=$3
+    lock=$4
+
+    for rpm_path in "$work"/transaction/packages/*.rpm; do
+        filename=${rpm_path##*/}
+        if [[ $filename != *."$architecture".rpm && $filename != *.noarch.rpm ]]; then
+            printf 'Unexpected RPM architecture: %s\n' "$filename" >&2
+            exit 1
+        fi
+        rpmkeys --dbpath "$work/keyring" --define '_pkgverify_level all' --checksig "$rpm_path" >&2
+
+        mapfile -t urls < <(grep -F "/$filename" "$work/urls")
+        if (( ${#urls[@]} != 1 )) || [[ ${urls[0]} != https://* ]]; then
+            printf 'Expected one HTTPS URL for %s, found %s\n' "$filename" "${#urls[@]}" >&2
+            exit 1
+        fi
+        checksum=$(sha256sum "$rpm_path")
+        printf '%s %s\n' "${checksum%% *}" "${urls[0]}"
+    done > "$work/entries"
+
+    printf '# Fedora %s\n' "$fedora_version" > "$work/$lock"
+    sort -k2,2 "$work/entries" >> "$work/$lock"
+    chmod 0644 "$work/$lock"
+    mv -f -- "$work/$lock" "$lock"
 
 # Add another sysext to the disposable reference, as it would be on the host.
 # The build then fails if this extension ships any of the same files.
