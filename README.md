@@ -27,9 +27,11 @@ Valgrind and elfutils. They can be installed together or independently.
 The Fedora 45 locks are tested against nano. `dev`'s `glibc-devel` must
 match the glibc in the base image.
 
-`perl` is a shared component for the developer tools. Its first release
-ships the same Perl RPMs and `groff-base` already in `dev` and `debug`.
-Those features still ship their own copies until the component is published.
+`perl` holds the Perl runtime and `groff-base` that `dev` and `debug` share.
+It has no feature of its own: enabling `dev` or `debug` installs it. The
+catalog has no such link, so catalog users must add `bos/perl` themselves
+alongside `bos/dev` or `bos/debug`. For a local install, build and copy `perl`
+along with the image you want. All three require nano's `SYSEXT_LEVEL`.
 
 ## Build and install locally
 
@@ -99,6 +101,19 @@ Reboot to activate the staged images. The updex timer stages subsequent
 updates for the next boot. To refresh the definitions, repeat the copy and
 remove any bOS definition files that are no longer in this directory.
 
+Before updating `dev` or `debug` from `2026.12.23-1`, boot a nano image with
+`SYSEXT_LEVEL=ucore-45` in `/usr/lib/os-release`, then copy the current
+definitions. With older definitions, updex installs the new image without
+`perl`. Keep a copy of the old image: `updex features rollback` cannot cross
+this change, because `perl` has no older version. To go back, for example
+with `dev`, point its link at the saved copy and reboot:
+
+```sh
+sudo updex features disable dev --component bos
+sudo ln -sfn /var/lib/saved/dev-2026.12.23-1-45-x86-64.raw \
+    /var/lib/extensions/dev.raw
+```
+
 If you used the catalog on nano, record the enabled features and move
 `/etc/sysupdate.catalog-bos.d/` and `/etc/updex/catalogs.d/bos.catalog`
 aside. Same-named catalog definitions take precedence. Leave the installed
@@ -132,6 +147,9 @@ moves to a newer glibc, update both locks:
 podman unshare just lock-rpms dev x86_64
 podman unshare just lock-rpms dev aarch64
 ```
+
+`dev` and `debug` leave out whatever the `perl` lock already has. When Perl
+changes, lock `perl` first, then `dev` and `debug`.
 
 This requires DNF 5. It resolves against nano's RPM database, verifies each
 download with the Fedora key from nano, and replaces only the requested
