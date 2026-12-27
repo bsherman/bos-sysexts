@@ -2,8 +2,8 @@
 
 export name := "dev"
 export target_image := ucore_reference
-export version := "2026.12.26-1"
-export fedora_packages := "gcc gcc-c++ glibc-devel make cmake ninja-build autoconf automake libtool bison flex ccache patch python3-pip python3-virtualenv"
+export version := "2026.12.27-1"
+export fedora_packages := "gcc gcc-c++ glibc-devel make cmake ninja-build autoconf automake libtool bison flex ccache patch python3-pip python3-virtualenv byacc cscope ctags diffstat expect indent patchutils"
 export bundle := "yes"
 export require_ucore_level := "yes"
 export required_sysexts := "perl"
@@ -29,7 +29,8 @@ check-package root:
     set -euo pipefail
     root=$1
     for command in gcc g++ ld.bfd make cmake ninja autoconf automake libtool \
-        bison flex ccache patch pip3 virtualenv; do
+        bison flex ccache patch pip3 virtualenv \
+        byacc cscope ctags diffstat expect indent filterdiff; do
         test -x "$root/usr/bin/$command" || { printf 'Missing %s\n' "$command" >&2; exit 1; }
     done
     just check-link "$root/usr/bin/ld" ld.bfd
@@ -56,6 +57,12 @@ check-runtime rootfs base:
         # Automake loads modules from both perl and dev.
         automake --version >/dev/null
         perl -Mthreads -MThread::Queue -MFile::Copy -e 1
+        ctags -f tags main.c
+        cscope -b -c main.c
+        indent main.c -o indented.c
+        diff -u main.c indented.c > main.patch || true
+        filterdiff -i "*.c" main.patch | diffstat
+        test "$(expect -c "puts [string toupper ok]")" = OK
         python3 -m virtualenv --no-download venv
         ./venv/bin/python -m pip --version
     '
