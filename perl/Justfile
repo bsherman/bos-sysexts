@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
-export name := "perl"
 export target_image := ucore_reference
 export version := "2026.12.24-1"
 export fedora_packages := "perl-interpreter groff-base"

@@ -9,6 +9,7 @@ set positional-arguments
 set allow-duplicate-recipes
 
 export LC_ALL := "C"
+export name := file_name(justfile_directory())
 export output_dir := justfile_directory() / "../dist"
 export contexts_dir := "etc/selinux/targeted/contexts/files"
 export ucore_reference := env("UCORE_REFERENCE_IMAGE", "ghcr.io/bsherman/bos:ucore-nano")

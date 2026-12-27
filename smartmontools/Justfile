@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
-export name := "smartmontools"
 export target_image := ucore_reference
 export version := "7.5-11.fc45"
 export fedora_packages := "smartmontools"
