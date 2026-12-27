@@ -369,7 +369,7 @@ download-locked-rpms lock fedora_version destination:
         filename=${url##*/}
         if [[ ! "$checksum" =~ ^[a-f0-9]{64}$ ||
               "$url" != https://*/* ||
-              ! "$filename" =~ ^[A-Za-z0-9._+~-]+\.rpm$ ]]; then
+              ! "$filename" =~ ^[A-Za-z0-9._+~^-]+\.rpm$ ]]; then
             printf 'Invalid RPM lock entry in %s: %s %s\n' "$lock" "$checksum" "$url" >&2
             exit 1
         fi
