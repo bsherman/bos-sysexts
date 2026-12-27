@@ -473,7 +473,8 @@ check-rpm-payload rpm architecture:
 download-rpm url checksum output:
     #!/usr/bin/env bash
     set -euo pipefail
-    curl --fail --silent --show-error --location --retry 3 --output "$3" "$1"
+    # Fedora's updates archive returns 404 for names like gcc-c++ unless + is encoded.
+    curl --fail --silent --show-error --location --retry 3 --output "$3" "${1//+/%2B}"
     printf '%s  %s\n' "$2" "$3" | sha256sum --check --quiet
 
 [private]

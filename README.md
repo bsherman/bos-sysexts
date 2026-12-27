@@ -21,11 +21,11 @@ The server extensions are tested on bOS nano. The eventual target is uCore
 stable on x86_64 and aarch64. `1password-gui` is tested on Bazzite and
 requires native messaging setup for browser integration.
 
-`dev` provides GCC and G++, Make, CMake, Ninja, Autotools, ccache and
-Python packaging tools. `debug` provides GDB, strace, ltrace, perf,
-Valgrind and elfutils. They can be installed together or independently.
-The Fedora 45 locks are tested against nano. `dev`'s `glibc-devel` must
-match the glibc in the base image.
+`dev` provides GCC and G++, Make, CMake, Ninja, Autotools, ccache, Python
+packaging tools, and helpers such as ctags, cscope, expect and patchutils.
+`debug` provides GDB, strace, ltrace, perf, Valgrind and elfutils. They can be
+installed together or independently. The Fedora 45 locks are tested against
+nano. `dev`'s `glibc-devel` must match the glibc in the base image.
 
 `perl` holds the Perl runtime and `groff-base` that `dev` and `debug` share.
 It has no feature of its own: enabling `dev` or `debug` installs it. The
