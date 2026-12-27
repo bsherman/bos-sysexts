@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export target_image := ucore_reference
+export version := "2026.12.27-1"
+export fedora_packages := "libvirt-client libvirt-daemon-config-network libvirt-daemon-driver-network libvirt-daemon-driver-qemu libvirt-daemon-driver-storage-core qemu-kvm-core virt-install"
+export bundle := "yes"
+export require_ucore_level := "yes"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$1
+    factory="$root/usr/share/factory/etc/libvirt"
+
+    # Fedora creates the default network in an RPM scriptlet.
+    networks="$factory/qemu/networks"
+    install -d -m0700 "$networks" "$networks/autostart"
+    install -m0600 "$root/usr/share/libvirt/networks/default.xml" "$networks/default.xml"
+    ln -s ../default.xml "$networks/autostart/default.xml"
+
+    # libvirt has built-in defaults. Keep its commented config files as templates.
+    install -m0644 "$root"/etc/libvirt/*.conf "$factory/"
+    install -Dm0644 "$root/etc/modprobe.d/vhost.conf" "$root/usr/lib/modprobe.d/vhost.conf"
+    rm -rf -- "${root:?}/etc" "${root:?}/run" "${root:?}/var"
+
+    # swtpm needs its own SELinux modules, which nano does not have and a sysext
+    # cannot add. Without swtpm, libvirt reports no TPM emulator and virt-install
+    # leaves the TPM out of UEFI guests.
+    rm -- "$root"/usr/bin/swtpm* "$root"/usr/share/selinux/packages/swtpm*.pp
+
+    # Don't add accounts to the host for daemons that aren't shipped.
+    rm -- "$root"/usr/lib/sysusers.d/unbound.conf "$root"/usr/lib/tmpfiles.d/unbound-libs.conf
+    rm -f -- "$root"/usr/lib/sysusers.d/qatlib.conf
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$1
+    units="$root/usr/lib/systemd/system"
+    for command in virsh virt-install virtqemud virtnetworkd virtstoraged qemu-img; do
+        test -x "$root/usr/bin/$command" || { printf 'Missing %s\n' "$command" >&2; exit 1; }
+    done
+    just check-file "$root/usr/libexec/qemu-bridge-helper" 0:0:4755
+    just check-file "$root/usr/share/factory/etc/libvirt/qemu/networks/default.xml" 0:0:600
+    just check-link "$root/usr/share/factory/etc/libvirt/qemu/networks/autostart/default.xml" ../default.xml
+    just check-file "$root/usr/lib/tmpfiles.d/libvirt-sysext.conf" 0:0:644
+    grep -Fxq 'Upholds=libvirt-sysext.target' "$units/multi-user.target.d/10-libvirt.conf"
+    # A missing unit in Wants= is ignored at boot, so catch it here.
+    sed -n 's/^Wants=//p' "$units/libvirt-sysext.target" | tr ' ' '\n' | while read -r unit; do
+        just check-file "$units/$unit" 0:0:644
+    done
+    if compgen -G "$root/usr/bin/swtpm*" >/dev/null; then
+        printf 'swtpm needs an SELinux policy that nano does not have\n' >&2
+        exit 1
+    fi
+
+[private]
+check-runtime rootfs base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Variables in this script expand in the reference image.
+    # shellcheck disable=SC2016
+    just run-with-reference "$1" "$2" '
+        virsh --version
+        virt-install --version
+        /usr/bin/qemu-system-"$(uname -m)" --version
+        # libvirt loads most of its code as plugins.
+        for file in /usr/bin/virt{qemu,network,storage,log}d /usr/lib64/libvirt/*/*.so; do
+            if ! libraries=$(ldd "$file" 2>&1) || [[ $libraries == *"not found"* ]]; then
+                printf "%s: %s\n" "$file" "$libraries" >&2
+                exit 1
+            fi
+        done
+    '

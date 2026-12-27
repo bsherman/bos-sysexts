@@ -75,6 +75,33 @@ plain `stop`.
 `filesystem-tools` adds `duperemove`, exFAT tools and F2FS tools. It requires
 nano's sysext level and leaves the base tools for ext4, XFS and Btrfs in place.
 
+`libvirt` adds QEMU/KVM, `virsh` and `virt-install`. It requires nano's sysext
+level. Enable the feature and reboot; `virsh -c qemu:///system` then works, with
+a `default` NAT network. Members of the `libvirt` group can use it without root.
+
+- Guest definitions stay in `/etc/libvirt` and disks in `/var/lib/libvirt`.
+  Disabling the extension keeps both.
+- libvirt runs on its built-in defaults. To change them, copy a template from
+  `/usr/share/factory/etc/libvirt/` to `/etc/libvirt/` and edit it.
+- There is no emulated TPM, which Windows 11 guests need. Fedora's SELinux
+  modules for `swtpm` would have to be part of nano first.
+- If the host is already on `192.168.122.0/24`, the `default` network will not
+  start. Pick another subnet with `sudo virsh net-edit default`.
+- A host reboot cuts off running guests, as Fedora does by default.
+
+To remove the extension, disable its feature, delete its link and image, and
+reboot. `disable` alone leaves it active, even after a reboot. libvirt and your
+other extensions keep working until the reboot.
+
+```sh
+sudo updex features disable libvirt --component bos
+sudo rm /var/lib/extensions/libvirt.raw /var/lib/extensions.d/libvirt-*.raw
+```
+
+Avoid `disable --now --force` here. It unmerges every extension on the host, and
+libvirt disappears while guests are running. The others come back within a
+second, or only after a reboot if you add `--no-refresh`.
+
 ## Install features on nano
 
 The files in `sysupdate.bos.d/` start disabled. Install them under

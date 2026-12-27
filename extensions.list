@@ -14,3 +14,4 @@ snapraid          x86_64,aarch64  snapraid
 smartmontools     x86_64,aarch64  smartmontools snapraid
 filesystem-tools  x86_64,aarch64  filesystem-tools
 mergerfs          x86_64,aarch64  mergerfs
+libvirt           x86_64,aarch64  libvirt

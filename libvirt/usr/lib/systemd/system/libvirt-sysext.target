@@ -1,0 +1,9 @@
+# Extensions merge after systemd plans the boot, so WantedBy= in libvirt's units
+# is missed. multi-user.target upholds this target, which starts them once per
+# boot. Upholding virtqemud.service itself would restart it each time it exits
+# for being idle.
+[Unit]
+Description=libvirt daemons from the libvirt extension
+Wants=virtqemud.service
+Wants=virtnetworkd.socket virtnetworkd-ro.socket
+Wants=virtstoraged.socket virtstoraged-ro.socket

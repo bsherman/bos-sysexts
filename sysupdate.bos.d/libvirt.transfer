@@ -1,0 +1,13 @@
+[Transfer]
+Features=libvirt
+Verify=false
+
+[Source]
+Type=url-file
+Path=https://github.com/bsherman/bos-sysexts/releases/download/libvirt/
+MatchPattern=libvirt-@v-%w-%a.raw
+
+[Target]
+Type=regular-file
+Path=/var/lib/extensions.d/
+MatchPattern=libvirt-@v-%w-%a.raw
