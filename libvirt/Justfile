@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 export target_image := ucore_reference
-export version := "2026.12.27-1"
+export version := "2026.12.27-2"
 export fedora_packages := "libvirt-client libvirt-daemon-config-network libvirt-daemon-driver-network libvirt-daemon-driver-qemu libvirt-daemon-driver-storage-core qemu-kvm-core virt-install"
 export bundle := "yes"
 export require_ucore_level := "yes"
+# Nano supplies these. The lock keeps them so the RPM dependency check also
+# passes on a nano without them, where libvirt offers no virtual TPM.
+export transaction_only_packages := "libtpms swtpm swtpm-libs swtpm-selinux"
 
 import '../sysext.just'
 
@@ -24,12 +27,8 @@ install-package root:
     # libvirt has built-in defaults. Keep its commented config files as templates.
     install -m0644 "$root"/etc/libvirt/*.conf "$factory/"
     install -Dm0644 "$root/etc/modprobe.d/vhost.conf" "$root/usr/lib/modprobe.d/vhost.conf"
+    install -m0644 "$root"/etc/swtpm* "$root/usr/share/factory/etc/"
     rm -rf -- "${root:?}/etc" "${root:?}/run" "${root:?}/var"
-
-    # swtpm needs its own SELinux modules, which nano does not have and a sysext
-    # cannot add. Without swtpm, libvirt reports no TPM emulator and virt-install
-    # leaves the TPM out of UEFI guests.
-    rm -- "$root"/usr/bin/swtpm* "$root"/usr/share/selinux/packages/swtpm*.pp
 
     # Don't add accounts to the host for daemons that aren't shipped.
     rm -- "$root"/usr/lib/sysusers.d/unbound.conf "$root"/usr/lib/tmpfiles.d/unbound-libs.conf
@@ -41,7 +40,7 @@ check-package root:
     set -euo pipefail
     root=$1
     units="$root/usr/lib/systemd/system"
-    for command in virsh virt-install virtqemud virtnetworkd virtstoraged qemu-img; do
+    for command in virsh virt-install virtqemud virtnetworkd virtstoraged qemu-img swtpm_setup; do
         test -x "$root/usr/bin/$command" || { printf 'Missing %s\n' "$command" >&2; exit 1; }
     done
     just check-file "$root/usr/libexec/qemu-bridge-helper" 0:0:4755
@@ -53,8 +52,10 @@ check-package root:
     sed -n 's/^Wants=//p' "$units/libvirt-sysext.target" | tr ' ' '\n' | while read -r unit; do
         just check-file "$units/$unit" 0:0:644
     done
-    if compgen -G "$root/usr/bin/swtpm*" >/dev/null; then
-        printf 'swtpm needs an SELinux policy that nano does not have\n' >&2
+    # An older nano lacks these files, so check-tree would not notice them there.
+    nano_files=$(find "$root/usr" -path '*/bin/swtpm' -o -name '*libtpms.so*' -o -name 'swtpm*.pp')
+    if [[ -n $nano_files ]]; then
+        printf 'These files must come from nano:\n%s\n' "$nano_files" >&2
         exit 1
     fi
 
@@ -67,6 +68,7 @@ check-runtime rootfs base:
     just run-with-reference "$1" "$2" '
         virsh --version
         virt-install --version
+        swtpm_setup --version
         /usr/bin/qemu-system-"$(uname -m)" --version
         # libvirt loads most of its code as plugins.
         for file in /usr/bin/virt{qemu,network,storage,log}d /usr/lib64/libvirt/*/*.so; do

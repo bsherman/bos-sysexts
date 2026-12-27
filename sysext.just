@@ -393,7 +393,8 @@ stage-locked-rpms arch rootfs base rpm_dir:
     for rpm_path in "$rpm_dir"/*.rpm; do
         just check-rpm-payload "$rpm_path" "$architecture"
         transaction_rpms+=("$rpm_path")
-        if [[ -n ${transaction_only_rpm:-} && ${rpm_path##*/} == "$transaction_only_rpm" ]]; then
+        package=$(rpm -qp --nosignature --qf '%{NAME}' "$rpm_path")
+        if [[ " ${transaction_only_packages:-} " == *" $package "* ]]; then
             continue
         fi
         payload_rpms+=("$rpm_path")
