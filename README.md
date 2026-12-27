@@ -18,11 +18,12 @@ packaging tools, and helpers such as ctags, cscope, expect and patchutils.
 installed together or independently. The Fedora 45 locks are tested against
 nano. `dev`'s `glibc-devel` must match the glibc in the base image.
 
-`perl` holds the Perl runtime and `groff-base` that `dev` and `debug` share.
-It has no feature of its own: enabling `dev` or `debug` installs it. The
-catalog has no such link, so catalog users must add `bos/perl` themselves
-alongside `bos/dev` or `bos/debug`. For a local install, build and copy `perl`
-along with the image you want. All three require nano's `SYSEXT_LEVEL`.
+`perl` holds the Perl runtime and `groff-base` that `dev`, `debug` and
+`system-tools` share. It has no feature of its own: enabling any of the three
+installs it. The catalog has no such link, so catalog users must add `bos/perl`
+themselves alongside `bos/dev`, `bos/debug` or `bos/system-tools`. For a local
+install, build and copy `perl` along with the image you want. All four require
+nano's `SYSEXT_LEVEL`.
 
 ## Build and install locally
 
@@ -74,6 +75,25 @@ plain `stop`.
 
 `filesystem-tools` adds `duperemove`, exFAT tools and F2FS tools. It requires
 nano's sysext level and leaves the base tools for ext4, XFS and Btrfs in place.
+
+`system-tools` adds `lm_sensors` and `usbutils`. `sensors` shows what the loaded
+drivers report, and `lsusb` lists USB devices. The extension loads no kernel
+modules and leaves `lm_sensors.service` and `fancontrol.service` disabled.
+
+- To look for more sensors, run `sudo sensors-detect`. It probes the hardware
+  and asks before each step. If it finds any and you let it write
+  `/etc/sysconfig/lm_sensors`, it also enables `lm_sensors.service`, which loads
+  those modules at every boot.
+- If you already know the module, set `HWMON_MODULES="<module>"` in that file and
+  run `sudo systemctl enable --now lm_sensors.service`.
+- Before running `sensors-detect` again, turn the service off with
+  `sudo systemctl disable --now lm_sensors.service`; systemd restarts it after a
+  plain `stop`.
+- For fan control, create `/etc/fancontrol` with `sudo pwmconfig` before you
+  enable `fancontrol.service`.
+- Put your own labels and limits in `/etc/sensors.d/`. Those files,
+  `/etc/sensors3.conf`, `/etc/sysconfig/lm_sensors` and `/etc/fancontrol` stay
+  when you turn the extension off, and apply again when you turn it back on.
 
 `libvirt` adds QEMU/KVM, `virsh` and `virt-install`. It requires nano's sysext
 level. Enable the feature and reboot; `virsh -c qemu:///system` then works, with
@@ -170,8 +190,8 @@ podman unshare just lock-rpms dev x86_64
 podman unshare just lock-rpms dev aarch64
 ```
 
-`dev` and `debug` leave out whatever the `perl` lock already has. When Perl
-changes, lock `perl` first, then `dev` and `debug`.
+`dev`, `debug` and `system-tools` leave out whatever the `perl` lock already
+has. When Perl changes, lock `perl` first, then the other three.
 
 This requires DNF 5 and `jq` on a bootc or atomic Fedora host, such as nano.
 On regular Fedora it fails, because the RPM database is in a different place.

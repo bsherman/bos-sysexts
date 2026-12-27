@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export target_image := ucore_reference
+export version := "2026.12.27-1"
+export fedora_packages := "lm_sensors usbutils"
+export bundle := "yes"
+export require_ucore_level := "yes"
+export required_sysexts := "perl"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    factory="$root/usr/share/factory/etc"
+    install -d "$factory"
+    mv "$root/etc/sensors3.conf" "$root/etc/sysconfig" "$factory/"
+    rmdir "$root/etc/sensors.d" "$root/etc"
+
+    # Extensions merge after systemd plans the boot, so WantedBy= is missed.
+    sed -i 's/^WantedBy=/UpheldBy=/' "$root"/usr/lib/systemd/system/{lm_sensors,fancontrol}.service
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    for command in sensors sensors-detect lsusb; do
+        just check-file "$root/usr/bin/$command" 0:0:755
+    done
+    for unit in lm_sensors fancontrol; do
+        just check-file "$root/usr/lib/systemd/system/$unit.service" 0:0:644
+        grep -Fxq 'UpheldBy=multi-user.target' "$root/usr/lib/systemd/system/$unit.service"
+    done
+    just check-file "$root/usr/share/factory/etc/sensors3.conf" 0:0:644
+    just check-file "$root/usr/share/factory/etc/sysconfig/lm_sensors" 0:0:644
+    grep -Fxq 'disable lm_sensors.service' \
+        "$root/usr/lib/systemd/system-preset/00-bos-system-tools.preset"
+
+[private]
+check-runtime rootfs base:
+    @just run-with-reference "$1" "$2" 'sensors --version; sensors-detect --stat; lsusb --version'
