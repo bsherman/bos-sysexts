@@ -6,7 +6,7 @@ export fedora_packages := "smartmontools"
 export rpm_epoch := "1"
 export require_ucore_level := "yes"
 # Satisfy Fedora's RPM dependency without shipping its SELinux module.
-export transaction_only_rpm := "smartmontools-selinux-" + version + ".noarch.rpm"
+export transaction_only_packages := "smartmontools-selinux"
 
 import '../sysext.just'
 

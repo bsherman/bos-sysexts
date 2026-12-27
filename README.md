@@ -97,14 +97,18 @@ modules and leaves `lm_sensors.service` and `fancontrol.service` disabled.
 
 `libvirt` adds QEMU/KVM, `virsh` and `virt-install`. It requires nano's sysext
 level. Enable the feature and reboot; `virsh -c qemu:///system` then works, with
-a `default` NAT network. Members of the `libvirt` group can use it without root.
+a `default` NAT network. Members of the `libvirt` group can use it without
+`sudo`. That amounts to root on the host, so add only trusted administrators.
 
 - Guest definitions stay in `/etc/libvirt` and disks in `/var/lib/libvirt`.
   Disabling the extension keeps both.
 - libvirt runs on its built-in defaults. To change them, copy a template from
   `/usr/share/factory/etc/libvirt/` to `/etc/libvirt/` and edit it.
-- There is no emulated TPM, which Windows 11 guests need. Fedora's SELinux
-  modules for `swtpm` would have to be part of nano first.
+- New UEFI guests from `virt-install` get a virtual TPM 2.0, which Windows 11
+  needs. This takes a nano image that includes `swtpm`: check with
+  `rpm -q swtpm-selinux`. On an older nano, guests are created without a TPM.
+- TPM state is in `/var/lib/libvirt/swtpm`. Include it when you back up guests,
+  because a guest that encrypts its disk may need it to boot.
 - If the host is already on `192.168.122.0/24`, the `default` network will not
   start. Pick another subnet with `sudo virsh net-edit default`.
 - A host reboot cuts off running guests, as Fedora does by default.
@@ -199,6 +203,10 @@ The recipe resolves against nano's RPM database, verifies each download with
 the Fedora key from nano, and replaces only the requested architecture's lock.
 Review the RPM versions and bump the recipe version or revision if the payload
 changes.
+
+`libvirt` ships `swtpm-tools`, which must match nano's `swtpm` exactly. When nano
+moves to a newer `swtpm`, the build stops with `swtpm-... is already installed`.
+Run `lock-rpms` for `libvirt` on both architectures to fix it.
 
 On `main`, each extension publishes its new images after all its architectures
 pass and the publisher checks their build checksums. Pull requests build and
