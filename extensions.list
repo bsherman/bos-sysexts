@@ -7,11 +7,12 @@
 1password-gui     x86_64
 dev               x86_64,aarch64  dev
 debug             x86_64,aarch64  debug
-perl              x86_64,aarch64  dev debug
+perl              x86_64,aarch64  dev debug system-tools
 tailscale         x86_64,aarch64  tailscale
 rclone            x86_64,aarch64  rclone
 snapraid          x86_64,aarch64  snapraid
 smartmontools     x86_64,aarch64  smartmontools snapraid
 filesystem-tools  x86_64,aarch64  filesystem-tools
+system-tools      x86_64,aarch64  system-tools
 mergerfs          x86_64,aarch64  mergerfs
 libvirt           x86_64,aarch64  libvirt
