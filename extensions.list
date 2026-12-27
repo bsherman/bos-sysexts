@@ -1,0 +1,16 @@
+# Every extension in this repo, one per line:
+#   <extension> <architectures, comma-separated> <nano features that install it>
+# Put one space between features. Leave them out if nano does not offer the
+# extension. Names use only a-z, 0-9 and -.
+# Read by the Justfile here and by the nano image build in bsherman/bos.
+1password-cli     x86_64,aarch64  1password-cli
+1password-gui     x86_64
+dev               x86_64,aarch64  dev
+debug             x86_64,aarch64  debug
+perl              x86_64,aarch64  dev debug
+tailscale         x86_64,aarch64  tailscale
+rclone            x86_64,aarch64  rclone
+snapraid          x86_64,aarch64  snapraid
+smartmontools     x86_64,aarch64  smartmontools snapraid
+filesystem-tools  x86_64,aarch64  filesystem-tools
+mergerfs          x86_64,aarch64  mergerfs

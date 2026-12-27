@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
-export name := "dev"
 export target_image := ucore_reference
 export version := "2026.12.27-1"
 export fedora_packages := "gcc gcc-c++ glibc-devel make cmake ninja-build autoconf automake libtool bison flex ccache patch python3-pip python3-virtualenv byacc cscope ctags diffstat expect indent patchutils"

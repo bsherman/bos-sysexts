@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
-export name := "rclone"
 export target_image := ucore_reference
 export version := "1.76.1-6.fc45"
 export fedora_packages := "rclone"

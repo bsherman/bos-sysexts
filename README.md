@@ -3,19 +3,10 @@
 System extensions for [bOS](https://github.com/bsherman/bos), packaged from
 pinned upstream RPMs as EROFS `.raw` images.
 
-| Extension | Supported target | Build reference | Architectures |
-| --- | --- | --- | --- |
-| `1password-cli` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `1password-gui` | Bazzite | `ghcr.io/ublue-os/bazzite:stable` | x86_64 |
-| `dev` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `debug` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `perl` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `tailscale` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `rclone` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `snapraid` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `smartmontools` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `filesystem-tools` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
-| `mergerfs` | bOS uCore nano | `ghcr.io/bsherman/bos:ucore-nano` | x86_64, aarch64 |
+[`extensions.list`](extensions.list) names every extension, its architectures
+and the nano features that install it. `1password-gui` targets Bazzite and is
+built against `ghcr.io/ublue-os/bazzite:stable`. All others target bOS uCore
+nano and are built against `ghcr.io/bsherman/bos:ucore-nano`.
 
 The server extensions are tested on bOS nano. The eventual target is uCore
 stable on x86_64 and aarch64. `1password-gui` is tested on Bazzite and
@@ -128,6 +119,10 @@ revision bump. RPM updates still require a recipe change.
 
 Run `just lint` with `jq`, `shellcheck` and `yamllint` installed to check the
 Justfiles, their shell recipes, and workflow YAML.
+
+To add an extension, create its directory and add its line to `extensions.list`.
+If nano offers it, add its definitions to `sysupdate.bos.d/` with the same
+features. Lint does not compare those features with the list.
 
 `packages.<arch>.lock` records the Fedora release and each RPM's SHA-256 and
 HTTPS URL. The 1Password vendor RPMs use `# Fedora any`; the build still checks

@@ -10,28 +10,14 @@ default:
 
 # List the extension and architecture pairs to build locally or in CI.
 targets:
-    @printf '%s\n' \
-        '1password-cli x86_64' \
-        '1password-cli aarch64' \
-        '1password-gui x86_64' \
-        'dev x86_64' \
-        'dev aarch64' \
-        'debug x86_64' \
-        'debug aarch64' \
-        'perl x86_64' \
-        'perl aarch64' \
-        'tailscale x86_64' \
-        'tailscale aarch64' \
-        'rclone x86_64' \
-        'rclone aarch64' \
-        'snapraid x86_64' \
-        'snapraid aarch64' \
-        'smartmontools x86_64' \
-        'smartmontools aarch64' \
-        'filesystem-tools x86_64' \
-        'filesystem-tools aarch64' \
-        'mergerfs x86_64' \
-        'mergerfs aarch64'
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    grep -v '^#' extensions.list | while read -r extension architectures _; do
+        for architecture in ${architectures//,/ }; do
+            printf '%s %s\n' "$extension" "$architecture"
+        done
+    done
 
 # Generate a GitHub Actions matrix. Extensions that need another sysext get
 # their own matrix, so CI can publish them after it.

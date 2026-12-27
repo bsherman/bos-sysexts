@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
-export name := "1password-cli"
 export target_image := ucore_reference
 export version := "2.44.0-1"
 
