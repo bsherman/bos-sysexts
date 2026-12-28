@@ -80,6 +80,9 @@ build arch=`uname -m`:
         printf '%s\n' 'EXTENSION_RELOAD_MANAGER=1' >> "$metadata"
     fi
     just check-tree "${rootfs}" "${reference_root}" "${work}/paths"
+    if [[ -n ${transaction_only_packages:-} ]]; then
+        just check-libraries "${rootfs}" "${reference_root}"
+    fi
 
     image="${work}/${name}-${image_version}-${fedora_version}-${image_arch}.raw"
     just build-erofs "${rootfs}" "${reference_root}" "${image}"
@@ -460,6 +463,9 @@ stage-locked-rpms arch rootfs base rpm_dir:
     for rpm_path in "${payload_rpms[@]}"; do
         just stage-rpm "$rpm_path" "$rootfs"
     done
+    for path in ${unshipped_files:-}; do
+        rm -- "$rootfs$path"
+    done
 
     # Use direct links so both developer images agree without /etc/alternatives.
     if [[ -x "$rootfs/usr/bin/ld.bfd" ]]; then
@@ -547,6 +553,9 @@ check-rpm-payload rpm architecture:
     rpm -qp --nosignature \
         --qf '[%{FILENAMES}\t%{FILEUSERNAME}\t%{FILEGROUPNAME}\t%{FILECAPS}\n]' "$rpm_path" |
         while IFS=$'\t' read -r path owner group capabilities; do
+            if [[ " ${unshipped_files:-} " == *" $path "* ]]; then
+                continue
+            fi
             case "$path" in
                 /usr/* | /bin/* | /sbin/* | /lib/* | /lib64/* | /opt/*) ;;
                 *) continue ;;
@@ -669,6 +678,45 @@ check-tree rootfs base paths:
         exit 1
     done < "${paths_file}"
 
+# RPM's check does not notice a library that is missing because its RPM is left
+# out. Read the files instead of running them, so this covers every architecture.
+[private]
+check-libraries rootfs base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rootfs=$1
+    reference_root=$2
+    if ! command -v readelf >/dev/null; then
+        printf 'Install binutils: the library check needs readelf\n' >&2
+        exit 1
+    fi
+    checked=0
+    status=0
+    while IFS= read -r -d '' file; do
+        # Skip scripts and other files that are not ELF.
+        dynamic=$(readelf --wide --dynamic "$file" 2>/dev/null) || continue
+        checked=$((checked + 1))
+        # The loader also looks in directories named by the file itself.
+        path=${file#"$rootfs"}
+        directories=$(sed -nE 's/.*\((RPATH|RUNPATH)\).*\[(.*)\]$/\2/p' <<< "$dynamic")
+        # shellcheck disable=SC2016
+        directories=${directories//'$ORIGIN'/${path%/*}}
+        while read -r library; do
+            # The program loader is not in the library directory.
+            [[ $library != ld-linux-* ]] || continue
+            while read -r directory; do
+                if [[ -e "$rootfs$directory/$library" || -e "$reference_root$directory/$library" ]]; then
+                    continue 2
+                fi
+            done < <(tr ':' '\n' <<< "${directories:+$directories:}/usr/lib64")
+            printf '%s needs %s, which neither the extension nor %s has\n' \
+                "$path" "$library" "$target_image" >&2
+            status=1
+        done < <(sed -nE 's/.*\(NEEDED\).*\[(.*)\]$/\1/p' <<< "$dynamic")
+    done < <(find "$rootfs/usr" -type f \( -perm /111 -o -name '*.so*' \) -print0)
+    printf 'Checked the libraries of %s files\n' "$checked" >&2
+    exit "$status"
+
 [private]
 build-erofs rootfs base image:
     #!/usr/bin/env bash
@@ -684,8 +732,15 @@ build-erofs rootfs base image:
         exit 1
     fi
 
+    timestamp=0
+    if [[ ${dated_files:-} == yes ]]; then
+        # Turn a bundle version such as 2026.12.28-1 into a time.
+        day=$(date --utc --date="$(tr . - <<< "${version%-*}")" +%s)
+        timestamp=$((day + ${version##*-}))
+    fi
+
     # Apply the reference policy without relabeling the staging directory.
-    mkfs.erofs --quiet -zlz4 -T0 -U clear \
+    mkfs.erofs --quiet -zlz4 -T"$timestamp" -U clear \
         --file-contexts="${file_contexts}" "${image}" "${rootfs}"
 
 # Verify package permissions and release metadata in an existing raw image.
