@@ -6,6 +6,7 @@ export fedora_packages := "gdb strace ltrace perf valgrind elfutils"
 export bundle := "yes"
 export require_ucore_level := "yes"
 export required_sysexts := "perl"
+export supports_larger_images := "yes"
 
 import '../sysext.just'
 

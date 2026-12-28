@@ -109,6 +109,14 @@ build name arch=`uname -m`:
 
     just --justfile "${recipe_file}" build "${architecture}"
 
+# Check dev and debug against the larger uCore images, or against the ones given.
+check-images name arch *images:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    recipe_file=$(just extension-justfile "$1")
+    just --justfile "$recipe_file" check-images "${@:2}"
+
 # Resolve and verify a Fedora RPM lock against the extension's nano reference.
 lock-rpms name arch:
     #!/usr/bin/env bash

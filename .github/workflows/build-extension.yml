@@ -36,9 +36,17 @@ jobs:
         env:
           EXTENSION: ${{ inputs.name }}
           ARCH: ${{ matrix.arch }}
+          rpm_cache: ${{ runner.temp }}/rpms
         run: |
           just check-rpm-locks "$EXTENSION"
           podman unshare just build "$EXTENSION" "$ARCH"
+
+      - name: Check the larger uCore images
+        env:
+          EXTENSION: ${{ inputs.name }}
+          ARCH: ${{ matrix.arch }}
+          rpm_cache: ${{ runner.temp }}/rpms
+        run: podman unshare just check-images "$EXTENSION" "$ARCH"
 
       - name: Check published revision
         id: revision
