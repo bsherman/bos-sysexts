@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 export target_image := ucore_reference
-export version := "2026.12.26-1"
-export fedora_packages := "gdb strace ltrace perf valgrind elfutils"
+export version := "2026.12.28-1"
+export fedora_packages := "gdb strace ltrace perf valgrind valgrind-gdb valgrind-scripts elfutils yama-ptrace-enable"
 export bundle := "yes"
 export require_ucore_level := "yes"
 export required_sysexts := "perl"
@@ -14,21 +14,35 @@ import '../sysext.just'
 install-package root:
     #!/usr/bin/env bash
     set -euo pipefail
-    # Leave system-wide GDB and debuginfod settings to the host.
-    rm -rf -- "${1:?}/etc"
+    root=$1
+    # tmpfiles links the GDB and debuginfod defaults into /etc.
+    rm -r -- "$root/etc/bash_completion.d"
+    install -d "$root/usr/share/factory"
+    mv "$root/etc" "$root/usr/share/factory/"
 
 [private]
 check-package root:
     #!/usr/bin/env bash
     set -euo pipefail
-    for command in gdb strace ltrace perf valgrind eu-readelf; do
-        test -x "$1/usr/bin/$command" || { printf 'Missing %s\n' "$command" >&2; exit 1; }
+    root=$1
+    for command in gdb strace ltrace perf valgrind eu-readelf vgdb \
+        callgrind_annotate callgrind_control cg_annotate cg_diff cg_merge ms_print; do
+        test -x "$root/usr/bin/$command" || { printf 'Missing %s\n' "$command" >&2; exit 1; }
     done
+    # Every default needs a link in /etc, and every link needs its file.
+    diff <(cd "$root/usr/share/factory" && find etc -type f -printf 'L /%p\n' | sort) \
+        <(grep '^L ' "$root/usr/lib/tmpfiles.d/debug-sysext.conf" | sort)
+    just check-file "$root/usr/lib/sysctl.d/10-default-yama-scope.conf" 0:0:644
+    just check-file "$root/usr/lib/systemd/system/debug-sysext.service" 0:0:644
+    grep -Fxq 'Upholds=debug-sysext.service' \
+        "$root/usr/lib/systemd/system/sysinit.target.d/10-debug.conf"
 
 [private]
 check-runtime rootfs base:
     #!/usr/bin/env bash
     set -euo pipefail
+    # Variables in this script expand in the reference image.
+    # shellcheck disable=SC2016
     just run-with-reference "$1" "$2" '
         gdb --nx --batch -ex "file /usr/bin/true" -ex "info files"
         eu-readelf -h /usr/bin/true
@@ -36,4 +50,16 @@ check-runtime rootfs base:
         ltrace -V
         perf --version
         valgrind --version
+        cd "$(mktemp -d)"
+        valgrind --tool=callgrind --callgrind-out-file=callgrind.out /usr/bin/true
+        callgrind_annotate callgrind.out >/dev/null
+        valgrind --tool=cachegrind --cachegrind-out-file=cachegrind.out /usr/bin/true
+        cg_annotate cachegrind.out >/dev/null
+        valgrind --tool=massif --massif-out-file=massif.out /usr/bin/true
+        ms_print massif.out >/dev/null
+        callgrind_control --version
+        vgdb --help >/dev/null
+        systemd-tmpfiles --create debug-sysext.conf
+        bash -lc "printenv DEBUGINFOD_URLS"
+        gdb --batch -ex "help target valgrind"
     '

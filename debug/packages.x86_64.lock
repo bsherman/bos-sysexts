@@ -18,3 +18,6 @@ eaea0fd6fd295cfa4850f3c78cd3db8297149ff08b5d2083c03e1e1c3a93b746 https://fedorap
 94d6c4388055aa1f67fe56721bb5e861f6205f49042ffdfb33a63f9576a8cc31 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/x86_64/perf-7.3.10-300.fc45.x86_64.rpm
 3d2c314b2989e9825003d703ef826fefbf00b7cf8d87af2c521cd0509208b2e1 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/x86_64/strace-7.3-1.fc45.x86_64.rpm
 ba6012b2975d097cc8538fd51b73b888fe4cdb68cc9e8069dee0db17d5d73b4f https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/x86_64/valgrind-3.28.1-1.fc45.x86_64.rpm
+c85386c1d9dd99a439db92fc3d9716d5e44f4692b62da128956d7cfc0b45d2f6 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/x86_64/valgrind-gdb-3.28.1-1.fc45.x86_64.rpm
+80e4b310f32e40d47e5a8e7499e8f18ba5d99b680889fa0ba22813bc2adef077 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/x86_64/valgrind-scripts-3.28.1-1.fc45.x86_64.rpm
+8a7bfde32420cac492c24697cf277976b9a359c1fe4c38c41b7236ecafcfb3c2 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/x86_64/yama-ptrace-enable-0.197-1.fc45.noarch.rpm

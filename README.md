@@ -14,9 +14,10 @@ requires native messaging setup for browser integration.
 
 `dev` provides GCC and G++, Make, CMake, Ninja, Autotools, ccache, Python
 packaging tools, and helpers such as ctags, cscope, expect and patchutils.
-`debug` provides GDB, strace, ltrace, perf, Valgrind and elfutils. They can be
-installed together or independently. `dev`'s `glibc-devel` must match the glibc
-in the base image.
+`debug` provides GDB, strace, ltrace, perf, Valgrind with its helpers, and
+elfutils. They can be installed together or independently. `dev`'s
+`glibc-devel` must match the glibc in the base image. Both also change some
+[system defaults](#defaults-in-dev-and-debug).
 
 Both support every bOS uCore image, and CI checks them against each one:
 
@@ -36,6 +37,58 @@ the `SYSEXT_LEVEL` that bOS uCore images declare.
 Leave `perl` out on an image that has its own Perl (`rpm -q perl-libs` finds
 it), because the extension would replace files of that Perl. bOS images with
 their own Perl do not offer it, and `dev` and `debug` use the Perl in the image.
+
+## Defaults in `dev` and `debug`
+
+These are Fedora's own defaults for the same packages. They apply after the
+reboot that turns the extension on, in new login shells.
+
+- `dev` makes `gcc`, `g++`, `cc` and `c++` use `ccache`. Each user's cache is in
+  `~/.cache/ccache`.
+- `debug` sets `DEBUGINFOD_URLS`, so tools can download debug symbols from
+  Fedora's server, `https://debuginfod.fedoraproject.org/`. The server sees your
+  IP address and the build IDs of the programs and libraries you debug. `gdb`
+  asks before it downloads. Other tools, such as `valgrind`, do not ask.
+- `debug` sets `kernel.yama.ptrace_scope = 0`, so `gdb -p` and `strace -p` work
+  on your own processes without `sudo`. **This lets any process inspect and
+  control the other processes of the same user**, including passwords and keys in
+  their memory. It applies to every user and service on the host.
+
+To turn a default off, use its command and reboot. Your choice stays through
+reboots and extension updates.
+
+```sh
+# ccache by default
+sudo ln -sfn /dev/null /etc/profile.d/ccache.sh
+# Symbol downloads
+sudo ln -sfn /dev/null /etc/profile.d/debuginfod.sh
+# Access to your other processes
+echo 'kernel.yama.ptrace_scope = 1' | sudo tee /etc/sysctl.d/50-ptrace.conf
+```
+
+For tcsh, do the same with `ccache.csh` and `debuginfod.csh`. One user can turn
+off `ccache` with `export CCACHE_DISABLE=1` in `~/.bash_profile`.
+
+The extensions link these files in `/etc` to `/usr/share/factory/etc`, and never
+replace a file that is already there:
+
+- `dev`: `profile.d/ccache.sh` and `.csh`
+- `debug`: `profile.d/debuginfod.sh` and `.csh`, `debuginfod/elfutils.urls` and
+  `.certpath`, `gdbinit`, and `gdbinit.d/valgrind-vgdb.py`
+
+To use your own version, replace the link, for example with
+`sudo install -m 0644 my-ccache.sh /etc/profile.d/ccache.sh`. A link that you
+only delete comes back at the next boot. To go back to the default, delete your
+file and reboot.
+
+To remove `dev` or `debug`, disable its feature, delete its link and image, and
+reboot. Its tools and defaults are then gone. The links stay in `/etc` but point
+nowhere, and shells skip them. For example, with `debug`:
+
+```sh
+sudo updex features disable debug --component bos
+sudo rm /var/lib/extensions/debug.raw /var/lib/extensions.d/debug-*.raw
+```
 
 ## Build and install locally
 
