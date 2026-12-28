@@ -117,6 +117,7 @@ check-images arch=`uname -m` *images:
         if [[ $architecture == x86_64 ]]; then
             images+=(ghcr.io/bsherman/bos:ucore-hci)
         fi
+        images+=(ghcr.io/bsherman/bos:ucore-hci-lts)
     fi
 
     work=$(mktemp -d)
@@ -124,6 +125,7 @@ check-images arch=`uname -m` *images:
     export larger_image=yes
     export rpm_cache=${rpm_cache:-$work/rpms}
     failed=()
+    previous=
     for image in "${images[@]}"; do
         printf 'Checking %s against %s\n' "$name" "$image" >&2
         if UCORE_REFERENCE_IMAGE=$image just output_dir="$work/dist" build "$architecture"; then
@@ -131,6 +133,13 @@ check-images arch=`uname -m` *images:
         else
             failed+=("$image")
         fi
+        # All the images together can fill a CI runner's disk. Keep only the last
+        # one, whose layers the next one shares. Elsewhere, another run may be
+        # using them.
+        if [[ ${GITHUB_ACTIONS:-} == true && -n $previous ]]; then
+            podman rmi --ignore "$previous" >/dev/null || true
+        fi
+        previous=$image
     done
     if (( ${#failed[@]} > 0 )); then
         printf '%s does not pass against: %s\n' "$name" "${failed[*]}" >&2

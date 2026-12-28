@@ -19,13 +19,14 @@ elfutils. They can be installed together or independently. `dev`'s
 `glibc-devel` must match the glibc in the base image. Both also change some
 [system defaults](#defaults-in-dev-and-debug).
 
-Both support every bOS uCore image, and CI checks them against each one:
+Both support these bOS uCore images, and CI checks them against each one:
 
 | Image | Architectures | `perl` extension |
 | --- | --- | --- |
 | `ucore-nano`, `ucore-minimal` | x86_64, aarch64 | needed |
 | `ucore` | x86_64, aarch64 | left out |
 | `ucore-hci` | x86_64 | left out |
+| `ucore-hci-lts` | x86_64, aarch64 | left out |
 
 `perl` holds the Perl runtime and `groff-base` that `dev`, `debug` and
 `system-tools` share. It has no feature of its own: enabling any of the three
