@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 export target_image := ucore_reference
-export version := "2026.12.27-1"
+export version := "2026.12.28-1"
 export fedora_packages := "gcc gcc-c++ glibc-devel make cmake ninja-build autoconf automake libtool bison flex ccache patch python3-pip python3-virtualenv byacc cscope ctags diffstat expect indent patchutils"
 export bundle := "yes"
 export require_ucore_level := "yes"
@@ -16,11 +16,14 @@ install-package root:
     set -euo pipefail
     root=$1
     # Recreate the native ccache wrappers normally set up by RPM scriptlets.
-    for compiler in cc c++ gcc g++; do
-        test -x "$root/usr/bin/$compiler"
-        ln -sfn "../../bin/ccache" "$root/usr/lib64/ccache/$compiler"
+    for compiler in "$root"/usr/bin/{cc,{,*-redhat-linux-}{c++,gcc,g++}}; do
+        test -x "$compiler"
+        ln -sfn "../../bin/ccache" "$root/usr/lib64/ccache/${compiler##*/}"
     done
-    # These are optional upstream system-wide defaults and cache directories.
+    # tmpfiles links the ccache defaults into /etc. Leave out everything else.
+    factory="$root/usr/share/factory/etc/profile.d"
+    install -d "$factory"
+    mv "$root"/etc/profile.d/ccache.* "$factory/"
     rm -rf -- "${root:?}/etc" "${root:?}/var"
 
 [private]
@@ -35,6 +38,10 @@ check-package root:
     done
     just check-link "$root/usr/bin/ld" ld.bfd
     just check-link "$root/usr/lib64/ccache/gcc" ../../bin/ccache
+    for shell in sh csh; do
+        just check-file "$root/usr/share/factory/etc/profile.d/ccache.$shell" 0:0:644
+        grep -Fxq "L /etc/profile.d/ccache.$shell" "$root/usr/lib/tmpfiles.d/dev-sysext.conf"
+    done
 
 [private]
 check-runtime rootfs base:
@@ -65,4 +72,6 @@ check-runtime rootfs base:
         test "$(expect -c "puts [string toupper ok]")" = OK
         python3 -m virtualenv --no-download venv
         ./venv/bin/python -m pip --version
+        systemd-tmpfiles --create dev-sysext.conf
+        test "$(bash -lc "command -v gcc")" = /usr/lib64/ccache/gcc
     '

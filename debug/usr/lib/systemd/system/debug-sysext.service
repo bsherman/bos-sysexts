@@ -1,0 +1,9 @@
+# Extensions merge too late for systemd-sysctl.service to see their settings.
+# This reads all of sysctl.d again, so a setting in /etc/sysctl.d still wins.
+[Unit]
+Description=Apply the ptrace setting from the debug extension
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/systemd/systemd-sysctl --prefix=kernel.yama
