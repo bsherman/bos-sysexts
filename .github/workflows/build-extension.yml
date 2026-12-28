@@ -72,6 +72,9 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-26.04
+    environment:
+      name: sysext-signing
+      deployment: false
     concurrency:
       group: publish-sysext-${{ inputs.name }}
     permissions:
@@ -98,4 +101,5 @@ jobs:
         env:
           EXTENSION: ${{ inputs.name }}
           GH_TOKEN: ${{ github.token }}
+          SYSEXT_SIGNING_KEY: ${{ secrets.SYSEXT_SIGNING_KEY }}
         run: just publish "$EXTENSION" dist

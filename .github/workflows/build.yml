@@ -73,11 +73,15 @@ jobs:
     with:
       name: ${{ matrix.name }}
       targets: ${{ matrix.targets }}
+    # The publish job's environment secrets are empty without this.
+    secrets: inherit
 
-  # Publish dev and debug after the perl sysext they need.
+  # Publish these after the perl sysext they need. They still run if another
+  # extension fails, and publishing checks that the right perl is public.
   dependent-extension:
     name: ${{ matrix.name }}
     needs: [get-targets, extension]
+    if: ${{ !cancelled() && needs.get-targets.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -89,3 +93,5 @@ jobs:
     with:
       name: ${{ matrix.name }}
       targets: ${{ matrix.targets }}
+    # The publish job's environment secrets are empty without this.
+    secrets: inherit

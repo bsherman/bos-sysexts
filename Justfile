@@ -146,7 +146,7 @@ check-published name image:
         printf '%s already published with identical contents\n' "${2##*/}" >&2
     fi
 
-# Publish new images, refresh the catalog and keep three images per target.
+# Publish new images, sign the catalog and keep three images per target.
 publish name images_dir:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -157,6 +157,23 @@ publish name images_dir:
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
 
+    # Try the key first, so a bad one stops the run before any write.
+    export GNUPGHOME="$work/gnupg"
+    mkdir -m 0700 "$GNUPGHOME"
+    if ! gpg --batch --import <<< "${SYSEXT_SIGNING_KEY:-}" ||
+        ! gpg --batch --pinentry-mode error --detach-sign <<< test > /dev/null; then
+        printf 'Cannot sign. Set SYSEXT_SIGNING_KEY in the sysext-signing environment to an armored, unexpired private key without a passphrase.\n' >&2
+        exit 1
+    fi
+
+    retry() {
+        for delay in 5 15 0; do
+            "$@" && return
+            sleep "$delay"
+        done
+        return 1
+    }
+
     # Validate the extension before making any writes to its release.
     just catalog "$name" > "$work/$name.conf"
     release_id=$(just release-id "$name")
@@ -164,7 +181,19 @@ publish name images_dir:
 
     # Check every architecture before touching the release.
     just release-images "$name" <<< "$assets" > "$work/candidates"
+    trusted=("$images_dir"/*.sha256 trusted-images.sha256)
+    for filename in SHA256SUMS SHA256SUMS.gpg; do
+        if [[ $(just asset-digest "$filename" <<< "$assets") == sha256:* ]]; then
+            gh release download "$name" --repo "$GITHUB_REPOSITORY" \
+                --pattern "$filename" --dir "$work/published"
+        fi
+    done
+    if gpg --batch --verify "$work/published/SHA256SUMS.gpg" "$work/published/SHA256SUMS"; then
+        trusted+=("$work/published/SHA256SUMS")
+    fi
+    just check-trusted "$name" "$assets" "${trusted[@]}"
     just release-builds "$name" "$images_dir" "$assets" >> "$work/candidates"
+    just check-required-sysexts "$name" "$images_dir"
     just images-to-keep "$work/candidates" > "$work/planned"
 
     if [[ -z $release_id ]]; then
@@ -182,12 +211,9 @@ publish name images_dir:
     # An old rerun must not upload images that would immediately be pruned.
     while read -r _checksum filename; do
         published=$(just asset-digest "$filename" <<< "$assets")
-        # GitHub can leave an empty asset after a failed upload.
-        if [[ $published == starter ]]; then
-            gh release delete-asset "$name" "$filename" --repo "$GITHUB_REPOSITORY" --yes
-        fi
+        # GitHub can leave an empty asset after a failed upload. Clobber replaces it.
         if [[ -z $published || $published == starter ]]; then
-            gh release upload "$name" "$images_dir/$filename" --repo "$GITHUB_REPOSITORY"
+            retry gh release upload "$name" "$images_dir/$filename" --repo "$GITHUB_REPOSITORY" --clobber
         fi
     done < "$work/planned"
 
@@ -200,27 +226,97 @@ publish name images_dir:
         exit 1
     fi
 
+    # Sign an unchanged list exactly as it is, whatever its order or format.
+    if sed 's/ \*/  /' "$work/published/SHA256SUMS" | sort -u | cmp -s - <(sort "$work/planned"); then
+        cp "$work/published/SHA256SUMS" "$work/SHA256SUMS"
+    fi
+
+    # Signatures differ on every run, so keep the published one while it is valid.
+    # Otherwise remove it first, so it never sits next to checksums it does not match.
+    if gpg --batch --verify "$work/published/SHA256SUMS.gpg" "$work/SHA256SUMS"; then
+        cp "$work/published/SHA256SUMS.gpg" "$work/SHA256SUMS.gpg"
+    else
+        gpg --batch --output "$work/SHA256SUMS.gpg" --detach-sign "$work/SHA256SUMS"
+        if [[ -n $(just asset-digest SHA256SUMS.gpg <<< "$assets") ]]; then
+            retry gh release delete-asset "$name" SHA256SUMS.gpg --repo "$GITHUB_REPOSITORY" --yes
+        fi
+    fi
+
     # Always check the metadata, even when no images needed uploading.
-    for filename in "$name.conf" SHA256SUMS; do
+    for filename in "$name.conf" SHA256SUMS SHA256SUMS.gpg; do
         published=$(just asset-digest "$filename" <<< "$assets")
         digest=$(sha256sum "$work/$filename")
         if [[ $published != "sha256:${digest%% *}" ]]; then
-            gh release upload "$name" "$work/$filename" --repo "$GITHUB_REPOSITORY" --clobber
+            retry gh release upload "$name" "$work/$filename" --repo "$GITHUB_REPOSITORY" --clobber
         fi
     done
 
     # Remove old images only after the manifest stops listing them.
     cut -f1 "$work/published-images" | sort > "$work/published-names"
-    cut -d ' ' -f3 "$work/SHA256SUMS" | sort > "$work/retained-names"
+    cut -d ' ' -f3 "$work/planned" | sort > "$work/retained-names"
     comm -23 "$work/published-names" "$work/retained-names" > "$work/old-images"
     while IFS= read -r filename; do
-        gh release delete-asset "$name" "$filename" --repo "$GITHUB_REPOSITORY" --yes
+        retry gh release delete-asset "$name" "$filename" --repo "$GITHUB_REPOSITORY" --yes
     done < "$work/old-images"
 
     draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.draft')
     if [[ $draft == true ]]; then
         gh release edit "$name" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
     fi
+
+# Stop unless the trusted checksum files list every image on the release, even
+# one whose name we no longer publish. Ignore unfinished uploads.
+[private]
+check-trusted name assets +trusted:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    untraced=$(awk -F '\tsha256:' '/\.raw\t/ && !/\tstarter$/ { print $2 "  " $1 }' <<< "$2" |
+        sort | comm -23 - <(sed 's/ \*/  /' "${@:3}" | sort))
+    if [[ -n $untraced ]]; then
+        cat >&2 <<EOF
+    Not publishing $1. This run did not build these images on its release, no valid
+    signature covers them, and trusted-images.sha256 does not list them:
+
+    $untraced
+
+    Compare each checksum with the run on main that built the image:
+
+      gh run list --repo $GITHUB_REPOSITORY --workflow build.yml --branch main --event push
+      gh run download <run-id> --repo $GITHUB_REPOSITORY --pattern '$1-*' --dir <empty-dir>
+      cat <empty-dir>/*/*.sha256
+
+    If it matches, add its line above to trusted-images.sha256 on main. If not, see
+    "When publishing stops" in README.md.
+    EOF
+        exit 1
+    fi
+
+# Stop if the public release of a sysext this one needs lacks the current version.
+[private]
+check-required-sysexts name images_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    required=$(just --justfile "$1/Justfile" --dump --dump-format json |
+        jq -r '.assignments.required_sysexts.value // empty')
+    for sysext in $required; do
+        version=$(just --justfile "$sysext/Justfile" image-version)
+        # Keep images that SHA256SUMS lists correctly. Drafts have no tags endpoint.
+        available=$(comm -12 \
+            <(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$sysext" \
+                --jq '.assets[] | "\(.digest // "" | ltrimstr("sha256:"))  \(.name)"' | sort) \
+            <(gh release download "$sysext" --repo "$GITHUB_REPOSITORY" \
+                --pattern SHA256SUMS --output - | sed 's/ \*/  /' | sort))
+        while read -r target; do
+            image="$sysext-$version$target"
+            if [[ $available$'\n' != *"  $image"$'\n'* ]]; then
+                printf 'Not publishing %s. It needs %s, which the public %s release does not have or list in SHA256SUMS. Publish %s first.\n' \
+                    "$1" "$image" "$sysext" "$sysext" >&2
+                exit 1
+            fi
+        done < <(grep -ohE -- "$IMAGE_TARGET_PATTERN" "$2"/*.sha256)
+    done
 
 [private]
 release-images name:
@@ -268,7 +364,7 @@ release-builds name images_dir assets:
                 printf '%s\tsha256:%s\n' "$filename" "$checksum"
                 ;;
             *)
-                printf '%s does not match the verified build checksum\n' "$filename" >&2
+                printf '%s does not match the verified build checksum. See "When publishing stops" in README.md.\n' "$filename" >&2
                 exit 1
                 ;;
         esac
@@ -301,7 +397,7 @@ image-status name image assets="-":
 
     digest=$(sha256sum "$image")
     if [[ $published != "sha256:${digest%% *}" ]]; then
-        printf '%s already exists with different contents. Bump the recipe revision.\n' "$filename" >&2
+        printf '%s already exists with different contents. Bump the recipe revision, or see "When publishing stops" in README.md if someone replaced it.\n' "$filename" >&2
         exit 1
     fi
     printf '%s\n' published
