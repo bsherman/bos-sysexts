@@ -205,9 +205,13 @@ pass and the publisher checks their build checksums. Pull requests build and
 verify the images without publishing them.
 
 Each rolling release is tagged with the extension name and serves its
-`<name>.conf`, `SHA256SUMS`, and versioned `.raw` files. Updex selects images
-by the host's Fedora version and architecture. Releases keep up to three package
-revisions per Fedora release and architecture.
+`<name>.conf`, `SHA256SUMS`, `SHA256SUMS.gpg`, and versioned `.raw` files. Updex
+selects images by the host's Fedora version and architecture. Releases keep up to
+three package revisions per Fedora release and architecture.
+
+The publish job signs `SHA256SUMS` with `SYSEXT_SIGNING_KEY`, a secret in the
+`sysext-signing` environment that only `main` can use. The definitions still set
+`Verify=false`, so hosts do not check the signature yet.
 
 Single-RPM extensions use the RPM's version and release, for example
 `mergerfs-2.42.0-1.fc44-45-x86-64.raw`. `fc44` comes from the RPM; the following
@@ -220,6 +224,62 @@ For the one-time cutover from `.rN` filenames, move the old bOS images out of
 `/var/lib/extensions.d` before updating with updex. Keep the images and their
 previous symlink targets until the new images have booted successfully. Updex
 can otherwise pick an old filename over the new one at the same RPM version.
+
+### When publishing stops
+
+The job signs only images that it can trace: the run built them, the last valid
+signature covers them, or [`trusted-images.sha256`](trusted-images.sha256) lists
+them. If a release has any other image, the job names it and stops without
+changing the release. This happens when someone changed the release, or when an
+earlier run died before it finished.
+
+If GitHub fails every upload right after the old `SHA256SUMS` was removed, the
+release has no list. Servers then cannot download or update that extension until
+a person has fixed it. Installed copies keep working.
+
+The steps are the same in both cases. Replace `dev` with the extension:
+
+1. Start a run. If its `Publish` job succeeds, you are done. Otherwise the job
+   prints a line with the checksum and name of each image to check.
+
+   ```sh
+   gh workflow run build.yml --repo bsherman/bos-sysexts --ref main
+   ```
+
+2. For each image, find the push to `main` that introduced its version, and
+   compare the checksum from that run. Runs keep their checksums for 30 days.
+
+   ```sh
+   gh run list --repo bsherman/bos-sysexts --workflow build.yml --branch main --event push
+   gh run download <run-id> --repo bsherman/bos-sysexts --pattern 'dev-*' --dir dev-<run-id>
+   cat dev-<run-id>/*/*.sha256
+   ```
+
+3. If it matches, add the printed line to `trusted-images.sha256` on `main`. When
+   no image is left to add, the run for that push publishes.
+4. If it does not match, find out who changed the release. Delete the image and
+   start a run again. Do the same if you cannot check the image; servers then
+   lose that version.
+
+   ```sh
+   gh release delete-asset dev <image> --repo bsherman/bos-sysexts
+   ```
+
+5. Check that the list and its signature are back:
+
+   ```sh
+   curl -fL https://github.com/bsherman/bos-sysexts/releases/download/dev/SHA256SUMS
+   curl -fL -o /dev/null https://github.com/bsherman/bos-sysexts/releases/download/dev/SHA256SUMS.gpg
+   ```
+
+If the build says that a published image has different contents and the recipe
+or its base did not change, check that image the same way.
+
+An extension that needs `perl` also stops if the public `perl` release does not
+have the current version. Fix `perl` first, then run the workflow again.
+
+Before you replace the signing key, add every image that the releases list to
+`trusted-images.sha256`. Signatures from the old key stop counting.
 
 ## Install through the catalog
 
