@@ -15,15 +15,27 @@ requires native messaging setup for browser integration.
 `dev` provides GCC and G++, Make, CMake, Ninja, Autotools, ccache, Python
 packaging tools, and helpers such as ctags, cscope, expect and patchutils.
 `debug` provides GDB, strace, ltrace, perf, Valgrind and elfutils. They can be
-installed together or independently. The Fedora 45 locks are tested against
-nano. `dev`'s `glibc-devel` must match the glibc in the base image.
+installed together or independently. `dev`'s `glibc-devel` must match the glibc
+in the base image.
+
+Both support every bOS uCore image, and CI checks them against each one:
+
+| Image | Architectures | `perl` extension |
+| --- | --- | --- |
+| `ucore-nano`, `ucore-minimal` | x86_64, aarch64 | needed |
+| `ucore` | x86_64, aarch64 | left out |
+| `ucore-hci` | x86_64 | left out |
 
 `perl` holds the Perl runtime and `groff-base` that `dev`, `debug` and
 `system-tools` share. It has no feature of its own: enabling any of the three
 installs it. The catalog has no such link, so catalog users must add `bos/perl`
 themselves alongside `bos/dev`, `bos/debug` or `bos/system-tools`. For a local
 install, build and copy `perl` along with the image you want. All four require
-nano's `SYSEXT_LEVEL`.
+the `SYSEXT_LEVEL` that bOS uCore images declare.
+
+Leave `perl` out on an image that has its own Perl (`rpm -q perl-libs` finds
+it), because the extension would replace files of that Perl. bOS images with
+their own Perl do not offer it, and `dev` and `debug` use the Perl in the image.
 
 ## Build and install locally
 
@@ -182,8 +194,13 @@ and debug RPMs against nano's RPM database with weak dependencies off
 and base packages excluded from the transaction. Use Fedora's updates archive
 when a dependency must match the base. Verify RPM signatures before updating
 the locks, and run `just check-rpm-locks` to compare shared packages. Bump the
-recipe version or revision when changing the payload. Set
-`UCORE_REFERENCE_IMAGE` to build against a different uCore image.
+recipe version or revision when changing the payload.
+
+The server extensions are built on nano, and `dev` and `debug` use that same
+build on every uCore image. Set `UCORE_REFERENCE_IMAGE` only to build on a
+different nano image. Do not build on a larger image, which can fail because it
+already has some of the packages. Check `dev` and `debug` against it with
+`check-images`, as shown below.
 
 Nano extensions built from Fedora RPMs list the packages they want in
 `fedora_packages` in their Justfile. After changing that list, or when nano
@@ -203,6 +220,21 @@ The recipe resolves against nano's RPM database, verifies each download with
 the Fedora key from nano, and replaces only the requested architecture's lock.
 Review the RPM versions and bump the recipe version or revision if the payload
 changes.
+
+After building `dev` or `debug`, CI also builds them against the larger uCore
+images and discards the result. Those images already have some of the same
+packages, such as `llvm-libs`, and both copies must be the same version. To run
+the check yourself, against all of them or only the ones you name:
+
+```sh
+podman unshare just check-images dev x86_64
+podman unshare just check-images dev x86_64 ghcr.io/bsherman/bos:ucore
+```
+
+If it fails, nothing is published for that extension, nano included. The output
+names the package, both versions and the `lock-rpms` command to run. If that
+command leaves the lock as it was, the image has the older package. Rebuild the
+image in [bos](https://github.com/bsherman/bos), then run the check again.
 
 `libvirt` ships `swtpm-tools`, which must match nano's `swtpm` exactly. When nano
 moves to a newer `swtpm`, the build stops with `swtpm-... is already installed`.

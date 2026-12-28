@@ -49,6 +49,11 @@ build arch=`uname -m`:
     target_info="$(just target-info "${architecture}" "${reference_root}")"
     read -r fedora_version image_arch <<< "${target_info}"
     for extension in ${required_sysexts:-}; do
+        # Images with their own Perl are used without the perl extension.
+        if [[ ${larger_image:-no} == yes && $extension == perl ]] &&
+            rpm --dbpath "$reference_root/usr/share/rpm" -q perl-libs >/dev/null; then
+            continue
+        fi
         just add-required-sysext "$extension" "$architecture" "$fedora_version" \
             "$reference_root" "$work"
     done
@@ -92,6 +97,45 @@ build arch=`uname -m`:
     install -m0644 "$image" "$staged_image"
     mv -f -- "$staged_image" "$output"
     printf '%s\n' "$output"
+
+# Check that the extension also fits the larger uCore images it supports. This
+# builds it against each one and throws the result away.
+check-images arch=`uname -m` *images:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    architecture=$1
+    shift
+    if [[ ${supports_larger_images:-no} != yes ]]; then
+        printf '%s is not checked against the larger uCore images\n' "$name" >&2
+        exit 0
+    fi
+    images=("$@")
+    if (( ${#images[@]} == 0 )); then
+        images=(ghcr.io/bsherman/bos:ucore-minimal ghcr.io/bsherman/bos:ucore)
+        # bOS publishes ucore-hci for x86_64 only.
+        if [[ $architecture == x86_64 ]]; then
+            images+=(ghcr.io/bsherman/bos:ucore-hci)
+        fi
+    fi
+
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    export larger_image=yes
+    export rpm_cache=${rpm_cache:-$work/rpms}
+    failed=()
+    for image in "${images[@]}"; do
+        printf 'Checking %s against %s\n' "$name" "$image" >&2
+        if UCORE_REFERENCE_IMAGE=$image just output_dir="$work/dist" build "$architecture"; then
+            printf '%s fits %s\n' "$name" "$image" >&2
+        else
+            failed+=("$image")
+        fi
+    done
+    if (( ${#failed[@]} > 0 )); then
+        printf '%s does not pass against: %s\n' "$name" "${failed[*]}" >&2
+        exit 1
+    fi
 
 [private]
 image-version:
@@ -326,7 +370,7 @@ add-required-sysext extension arch fedora_version base work:
 
     # Record the RPMs so this extension's dependency check can find them.
     rpm --root "$reference_root" --dbpath /usr/share/rpm \
-        -U --justdb --noscripts --notriggers --nosignature --ignorearch "$work"/rpms/*.rpm
+        -U --justdb --noscripts --notriggers --replacepkgs --nosignature --ignorearch "$work"/rpms/*.rpm
 
 [private]
 stage-packages arch fedora_version rootfs base work:
@@ -361,6 +405,8 @@ download-locked-rpms lock fedora_version destination:
     read -r header < "$lock"
     if [[ "$header" != "# Fedora $fedora_version" && "$header" != "# Fedora any" ]]; then
         printf '%s does not match Fedora %s\n' "$lock" "$fedora_version" >&2
+        architecture=${lock#packages.}
+        just suggest-lock "${architecture%.lock}"
         exit 1
     fi
 
@@ -407,7 +453,10 @@ stage-locked-rpms arch rootfs base rpm_dir:
         fi
         just check-rpm-version "${payload_rpms[0]}"
     fi
-    just check-rpm-transaction "$reference_root" "${transaction_rpms[@]}"
+    if ! just check-rpm-transaction "$reference_root" "${transaction_rpms[@]}"; then
+        just suggest-lock "$architecture"
+        exit 1
+    fi
     for rpm_path in "${payload_rpms[@]}"; do
         just stage-rpm "$rpm_path" "$rootfs"
     done
@@ -438,8 +487,47 @@ check-rpm-transaction base +rpms:
     set -euo pipefail
     reference_root=$1
     shift
-    rpm --root "$reference_root" --dbpath /usr/share/rpm \
-        -U --test --noscripts --notriggers --replacepkgs --nosignature --ignorearch "$@"
+    base_rpm=(rpm --root "$reference_root" --dbpath /usr/share/rpm)
+    status=0
+
+    # The image may already have some of these packages. RPM would accept a newer
+    # one here, but on the host the extension's files would hide the image's.
+    if [[ ${supports_larger_images:-no} == yes ]]; then
+        for rpm_path in "$@"; do
+            read -r package locked < <(rpm -qp --nosignature --qf '%{NAME} %{EVR}\n' "$rpm_path")
+            if installed=$("${base_rpm[@]}" -q --qf '%{EVR}' "$package") &&
+                [[ $installed != "$locked" ]]; then
+                printf '%s: %s ships %s, but %s has %s\n' \
+                    "$package" "$name" "$locked" "$target_image" "$installed" >&2
+                status=1
+            fi
+        done
+    fi
+
+    errors=$("${base_rpm[@]}" -U --test --noscripts --notriggers --replacepkgs \
+        --nosignature --ignorearch "$@" 2>&1) || status=1
+    if [[ -n $errors ]]; then
+        printf '%s\n' "$errors" >&2
+    fi
+
+    # RPM names the version it needs, but not the one in the image.
+    needed='^[[:space:]]*([^ (]+)(\([a-z0-9]+-64\))? ([<>=]+ [^ ]+) is needed by (.+)$'
+    while IFS= read -r line; do
+        if [[ $line =~ $needed ]] &&
+            installed=$("${base_rpm[@]}" -q --qf '%{EVR}' "${BASH_REMATCH[1]}"); then
+            printf '%s: %s needs %s, but %s has %s\n' "${BASH_REMATCH[1]}" \
+                "${BASH_REMATCH[4]}" "${BASH_REMATCH[3]}" "$target_image" "$installed" >&2
+        fi
+    done <<< "$errors"
+    exit "$status"
+
+[private]
+suggest-lock arch:
+    #!/usr/bin/env bash
+    if [[ -n ${fedora_packages:-} ]]; then
+        printf 'To update the lock, run: podman unshare just lock-rpms %s %s\n' "$name" "$1" >&2
+        printf 'If the lock does not change, this image has to be rebuilt: %s\n' "$target_image" >&2
+    fi
 
 [private]
 check-rpm-payload rpm architecture:
@@ -475,9 +563,17 @@ check-rpm-payload rpm architecture:
 download-rpm url checksum output:
     #!/usr/bin/env bash
     set -euo pipefail
-    # Fedora's updates archive returns 404 for names like gcc-c++ unless + is encoded.
-    curl --fail --silent --show-error --location --retry 3 --output "$3" "${1//+/%2B}"
+    cached=${rpm_cache:+$rpm_cache/$2}
+    if [[ -n $cached && -f $cached ]]; then
+        cp -- "$cached" "$3"
+    else
+        # Fedora's updates archive returns 404 for names like gcc-c++ unless + is encoded.
+        curl --fail --silent --show-error --location --retry 3 --output "$3" "${1//+/%2B}"
+    fi
     printf '%s  %s\n' "$2" "$3" | sha256sum --check --quiet
+    if [[ -n $cached && ! -f $cached ]]; then
+        install -D -m0644 -- "$3" "$cached"
+    fi
 
 [private]
 stage-rpm rpm rootfs:
@@ -485,7 +581,8 @@ stage-rpm rpm rootfs:
     set -euo pipefail
     cd "$2"
     # Extract only the payload. The package recipe handles required scriptlets.
-    rpm2cpio "$1" | cpio -idu --quiet --no-absolute-filenames
+    # cpio can stop before the last padding. Read it all, or SIGPIPE fails the build.
+    rpm2cpio "$1" | { cpio -idu --quiet --no-absolute-filenames && cat >/dev/null; }
 
 [private]
 check-runtime rootfs base:
@@ -556,6 +653,14 @@ check-tree rootfs base paths:
 
         if [[ ! -d "${staged_path}" && ! -d "${reference_path}" ]] &&
             grep -Fxq "/${relative_path}" "$allowed_paths"; then
+            continue
+        fi
+
+        # The larger images may already have the same file or symlink. Its owner
+        # and mode must match too, because the extension's would replace them.
+        if [[ ${larger_image:-no} == yes && ! -d "${staged_path}" &&
+              "$(stat -c '%u:%g:%a' -- "${staged_path}")" == "$(stat -c '%u:%g:%a' -- "${reference_path}")" ]] &&
+            diff -q --no-dereference "${staged_path}" "${reference_path}" >/dev/null; then
             continue
         fi
 
