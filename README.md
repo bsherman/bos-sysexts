@@ -161,6 +161,12 @@ modules and leaves `lm_sensors.service` and `fancontrol.service` disabled.
   `/etc/sensors3.conf`, `/etc/sysconfig/lm_sensors` and `/etc/fancontrol` stay
   when you turn the extension off, and apply again when you turn it back on.
 
+`network-tools` adds `nmap` and `iperf3`. It requires nano's sysext level.
+`socat` and `ipcalc` are already in nano. `nc` is `ncat`, the same program the
+other bOS images select, and `netcat` is installed beside it. The extension
+starts nothing: Fedora's `iperf3` ships no service, and a preset keeps
+`iperf3.service` off if one appears. Run `iperf3 -s` when you want a server.
+
 `libvirt` runs the virtual machines that `ucore-hci` runs, apart from
 [what it leaves out](#what-libvirt-leaves-out). It adds QEMU/KVM, `virsh`,
 `virt-install` and Cockpit's "Virtual machines" page, and requires nano's sysext
@@ -289,6 +295,58 @@ Avoid `disable --now --force` here. It unmerges every extension on the host, and
 libvirt disappears while guests are running. The others come back within a
 second, or only after a reboot if you add `--no-refresh`.
 
+`nfs-server` lets nano share folders over NFS. Nano itself has only the client.
+The extension requires nano's sysext level. After you enable the feature and
+reboot, no server runs and nothing is shared until you set it up:
+
+```sh
+sudo install -d -o core -g core /var/srv/share
+echo '/var/srv/share 192.168.1.0/24(rw)' | sudo tee -a /etc/exports
+sudo systemctl enable --now nfs-server.service
+sudo firewall-cmd --permanent --add-service=nfs
+sudo firewall-cmd --reload
+```
+
+Other hosts can then run `sudo mount -t nfs <server>:/var/srv/share /mnt`.
+
+- Use the real path, under `/var`, in `/etc/exports` and on the clients. `/srv`,
+  `/home` and `/mnt` are links on nano, and NFS clients cannot follow them.
+- After you edit `/etc/exports`, run `sudo exportfs -ra`.
+- To share a ZFS dataset, mount it under `/var` and set `sharenfs`, for example
+  `sudo zfs set sharenfs='rw=@192.168.1.0/24' tank/data`.
+- After the server starts, clients can wait about a minute for file locks. This
+  gives clients from before the restart time to take their locks back.
+- To stop sharing, run `sudo systemctl disable --now nfs-server.service`.
+
+The firewall commands above are enough for NFSv4. NFSv3 needs more ports, and
+two of them change at every start unless you set them:
+
+```sh
+sudo install -d /etc/nfs.conf.d
+sudo tee /etc/nfs.conf.d/ports.conf <<'EOF'
+[lockd]
+port=32803
+udp-port=32769
+[statd]
+port=662
+EOF
+sudo systemctl restart rpc-statd.service nfs-server.service
+sudo firewall-cmd --permanent --add-service={rpc-bind,mountd}
+sudo firewall-cmd --permanent --add-port={662/tcp,662/udp,32803/tcp,32769/udp}
+sudo firewall-cmd --reload
+```
+
+To remove the extension, first run `sudo zfs set sharenfs=off <dataset>` for each
+shared dataset. Otherwise `zfs-share.service` can fail at boot, because it needs
+a tool from the extension. Then stop the server, disable the feature, delete its
+link and image, and reboot. `/etc/exports` and `/var/lib/nfs` stay.
+
+```sh
+sudo systemctl disable --now nfs-server.service
+sudo updex features disable nfs-server --component bos
+sudo rm /var/lib/extensions/nfs-server.raw /var/lib/extensions.d/nfs-server-*.raw
+```
+
 ## Install features on nano
 
 The files in `sysupdate.bos.d/` start disabled. Install them under
@@ -390,6 +448,10 @@ image in [bos](https://github.com/bsherman/bos), then run the check again.
 `libvirt` ships `swtpm-tools`, which must match nano's `swtpm` exactly. When nano
 moves to a newer `swtpm`, the build stops with `swtpm-... is already installed`.
 Run `lock-rpms` for `libvirt` on both architectures to fix it.
+
+`nfs-server` ships `nfs-utils`, which must match nano's NFS client packages
+exactly. When they differ, the build stops and names both versions. Run
+`lock-rpms` for `nfs-server` on both architectures to fix it.
 
 On `main`, each extension publishes its new images after all its architectures
 pass and the publisher checks their build checksums. Pull requests build and
