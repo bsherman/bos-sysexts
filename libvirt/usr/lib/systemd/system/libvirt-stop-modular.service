@@ -1,0 +1,26 @@
+# libvirtd's service and sockets want this unit, so modular daemons that still
+# run stop before libvirtd takes their socket paths. Conflicts= would work both
+# ways: even a skipped start of a modular unit would stop libvirtd. The
+# conditions below are copied at build time from
+# libvirtd.service.d/20-monolithic.conf, so the two cannot drift.
+[Unit]
+Description=Stop the modular libvirt daemons for libvirtd
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+# BEGIN conditions
+# END conditions
+
+[Service]
+Type=oneshot
+TimeoutStartSec=90
+ExecStart=/usr/bin/systemctl stop \
+    virtqemud.service virtqemud.socket virtqemud-ro.socket virtqemud-admin.socket \
+    virtnetworkd.service virtnetworkd.socket virtnetworkd-ro.socket virtnetworkd-admin.socket \
+    virtstoraged.service virtstoraged.socket virtstoraged-ro.socket virtstoraged-admin.socket \
+    virtnodedevd.service virtnodedevd.socket virtnodedevd-ro.socket virtnodedevd-admin.socket \
+    virtnwfilterd.service virtnwfilterd.socket virtnwfilterd-ro.socket virtnwfilterd-admin.socket \
+    virtinterfaced.service virtinterfaced.socket virtinterfaced-ro.socket virtinterfaced-admin.socket \
+    virtsecretd.service virtsecretd.socket virtsecretd-ro.socket virtsecretd-admin.socket \
+    virtproxyd.service virtproxyd.socket virtproxyd-ro.socket virtproxyd-admin.socket \
+    virtproxyd-tcp.socket virtproxyd-tls.socket

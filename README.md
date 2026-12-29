@@ -224,8 +224,9 @@ Socket enablement counts too, which is how uCore HCI starts `libvirtd`.
 
 The two stacks do not run at once. A boot starts only the stack the
 enablement selects. Once `libvirtd` is enabled, starting it also stops the
-modular daemons, so they cannot keep the same sockets. While it is disabled,
-`systemctl start` of `libvirtd` or its sockets does nothing.
+modular daemons, so they cannot keep the same sockets. `systemctl start` of the
+other stack does nothing: of `libvirtd` or its sockets while it is disabled, and
+of a modular daemon or its sockets while it is enabled.
 
 To go back to the modular daemons, disable `libvirtd` and reboot:
 
