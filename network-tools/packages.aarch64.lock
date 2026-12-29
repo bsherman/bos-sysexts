@@ -1,0 +1,8 @@
+# Fedora 45
+eaf3b71252ddada13bb646c1c4a7ae2f5db5f3ed3689fb5213b1883eb9a0385a https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/l/libretls-3.8.1-9.fc45.aarch64.rpm
+d500fc2186cefbaf12d2837b9c5f79b9a57c4bdec00d464bb2e6b2800f3762a4 https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/l/libssh2-1.11.1-10.fc45.aarch64.rpm
+f6e1053078d019fbb6cc592e9f6cf3b7364fc2b368b0b4c93fcde2fd7bc62af5 https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/l/lksctp-tools-1.0.21-4.fc45.aarch64.rpm
+909ede4c2bb8eaa1942f3ea6f17dd5d9f3f626e79f69a17c25149614e8eb70b7 https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/n/netcat-1.238-2.fc45.aarch64.rpm
+56caa8d60a37b8726b5c9781d7eab11539ab688730e01919f520040f1cd8a90c https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/n/nmap-7.92-12.fc45.aarch64.rpm
+08617b644071aeaebf3627d0e1d8cfad93dafa746d5f1abcb9184e5348fa8d8b https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/n/nmap-ncat-7.92-12.fc45.aarch64.rpm
+8a9c948ae0a9e64b74ec06b42d7ab4aa14a295b1b81e9e971dbbae3918e2f321 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/iperf3-3.22-1.fc45.aarch64.rpm
