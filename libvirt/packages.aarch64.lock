@@ -135,10 +135,8 @@ a1ffc9eebb9fdb992c42d1a887431b2044674611a13bc4224e157d8646d5052d https://fedorap
 1ed3fa36b4d04a9566fae7b63ffa11faf383bc60bf02aaae68ff2c178259f1ee https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-block-ssh-11.1.3-1.fc45.aarch64.rpm
 4593f18e0537961a5595c0e50b6ca176da5bfbcdb3b33fc9296afaf0718eedcd https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-char-spice-11.1.3-1.fc45.aarch64.rpm
 c2f0a2efbff58895731afca9ce0e55422e0b840ea447e7b9d44d92715261598b https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-common-11.1.3-1.fc45.aarch64.rpm
-3a626b8b86293e50c8ec8c63f8312806cd48bc72599254dbf06e078391cd38c2 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-device-display-qxl-11.1.3-1.fc45.aarch64.rpm
 19425b02cff6690c3899b58e96b372ea75e0de45afad6e00417362db0f00abc3 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-device-display-virtio-gpu-11.1.3-1.fc45.aarch64.rpm
 21391dda5187da5a51b35fe996d843e3ebbc4d8912c258b9b5421453b2aea00d https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-device-display-virtio-gpu-pci-11.1.3-1.fc45.aarch64.rpm
-02c1b5acce5e6841e6b6fd8c9ad54df8f2149778818efc7e3e057518598fb80a https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-device-display-virtio-vga-11.1.3-1.fc45.aarch64.rpm
 8b31c0ecc401f1c0de1114c75ea5c0626c628f7d73a50a46e91a3d1ec9a09c69 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-device-uefi-vars-11.1.3-1.fc45.aarch64.rpm
 dbdbdceba3947ebd73e6128f3e87b8c8ee1bd66a311847581ec9d8d6b6120fca https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-device-usb-host-11.1.3-1.fc45.aarch64.rpm
 b3018a2aa0edaf710029d953a1180dbd05e2546cf67a64e7a77844815ae38c03 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/qemu-device-usb-redirect-11.1.3-1.fc45.aarch64.rpm

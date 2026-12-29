@@ -13,10 +13,12 @@ export fedora_packages := "\
     libvirt-daemon-driver-storage-scsi libvirt-daemon-plugin-lockd \
     libvirt-daemon-proxy libvirt-ssh-proxy qemu-audio-spice qemu-block-curl \
     qemu-block-iscsi qemu-block-nfs qemu-block-ssh qemu-char-spice \
-    qemu-device-display-qxl qemu-device-display-virtio-gpu \
-    qemu-device-display-virtio-gpu-pci qemu-device-display-virtio-vga \
+    qemu-device-display-virtio-gpu qemu-device-display-virtio-gpu-pci \
     qemu-device-uefi-vars qemu-device-usb-host qemu-device-usb-redirect \
     qemu-device-usb-smartcard qemu-kvm-core qemu-pr-helper virt-install virtiofsd"
+# Fedora builds these for aarch64 too, but QEMU has no such devices there.
+export fedora_packages_x86_64 := "\
+    qemu-device-display-qxl qemu-device-display-virtio-vga"
 export bundle := "yes"
 export require_ucore_level := "yes"
 # libvirt remembers what QEMU can do until the file times of QEMU change. With
@@ -115,13 +117,20 @@ check-runtime rootfs base:
         virsh --version
         virt-install --version
         swtpm_setup --version
-        /usr/bin/qemu-system-"$(uname -m)" --version
+        qemu=/usr/bin/qemu-system-$(uname -m)
+        "$qemu" --version
         # QEMU exits with 0 for a device it does not have, so check its output.
-        # Loading qxl also loads SPICE.
-        for device in qxl virtio-gpu-pci usb-host usb-redir ccid-card-passthru; do
-            /usr/bin/qemu-system-"$(uname -m)" -machine none -device "$device,help" |
+        devices="virtio-gpu-pci usb-host usb-redir ccid-card-passthru"
+        if [[ $(uname -m) == x86_64 ]]; then
+            devices+=" qxl virtio-vga"
+        fi
+        for device in $devices; do
+            "$qemu" -machine none -device "$device,help" |
                 grep "^$device options" || { printf "QEMU has no %s\n" "$device" >&2; exit 1; }
         done
+        # Listing the audio drivers loads SPICE.
+        "$qemu" -machine none -audiodev help |
+            grep -x spice || { printf "QEMU has no SPICE\n" >&2; exit 1; }
         # QEMU and libvirt load most of their code as plugins.
         for file in /usr/bin/{virt*d,libvirt-dbus} /usr/libexec/virtiofsd \
             /usr/lib64/{qemu,libvirt/*}/*.so; do

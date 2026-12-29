@@ -266,7 +266,9 @@ resolve-rpms arch fedora_version base work:
     fedora_version=$2
     reference_root=$3
     work=$4
-    read -ra requested_packages <<< "${fedora_packages:?}"
+    # fedora_packages_<arch> lists packages that only one architecture needs.
+    arch_packages="fedora_packages_$architecture"
+    read -ra requested_packages <<< "${fedora_packages:?} ${!arch_packages:-}"
 
     # Resolve against a copy of nano's RPM database.
     install_root="$work/root"

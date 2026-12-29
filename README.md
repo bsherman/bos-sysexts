@@ -204,12 +204,17 @@ server. Guests and pools that need them stay defined but do not start.
 
 | Left out | What you see |
 | --- | --- |
-| 3D graphics (`accel3d`, SPICE `gl`, `egl-headless`) | `lacks any suitable 'virtio' video device frontend` or `No DRM render nodes available` |
+| 3D graphics (`accel3d`, SPICE `gl`, `egl-headless`) | `lacks any suitable 'virtio' video device frontend`, `No DRM render nodes available` or `Display 'egl-headless' is not available` |
 | Guest windows on the host (`sdl`) | `Display 'sdl' is not available` |
 | Ceph disks and pools | `Unknown driver 'rbd'`, `missing backend for pool type 9 (rbd)` |
 | Gluster pools | `missing backend for pool type 11 (gluster)` |
 | Guest sound played on the host (`<audio type='alsa'>`, `pulseaudio` and others) | QEMU crashes: `process exited while connecting to monitor` or `QEMU unexpectedly closed the monitor` |
 | The single `libvirtd` daemon | `libvirtd.service` does not exist. The separate daemons, such as `virtqemud`, do its work. |
+
+On aarch64, QEMU also has no QXL graphics, no VGA-compatible virtio graphics
+(`virtio-vga`) and no VMware graphics (`vmvga`). New guests get plain virtio
+graphics with a SPICE console. `virsh` refuses the others with messages such as
+`does not support video model 'qxl'`.
 
 For graphics, remove `accel3d` and `gl` with `sudo virsh edit <guest>`. For
 sound, use `<audio id='1' type='spice'/>` or `type='none'`. Guests on Ceph need
