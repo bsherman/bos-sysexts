@@ -197,6 +197,39 @@ sudo systemctl start libvirt-guests.service
 Use `add-wants` as shown. After `systemctl enable`, the service would not start
 at boot, because systemd plans the boot before it sees the extension.
 
+### Modular daemons, or `libvirtd`
+
+New hosts get the modular daemons, such as `virtqemud`. `virsh -c qemu:///system`
+reaches them through `virtproxyd`. That is the default: enable the feature and
+reboot, and do not enable `libvirtd`.
+
+Hosts that already use `libvirtd`, as the uCore HCI docs describe, should keep
+using it. Migrating away is a later change. Enable it and reboot:
+
+```sh
+sudo systemctl enable libvirtd.service
+```
+
+The extension sees that enablement and starts `libvirtd` instead of the modular
+daemons. An autostart guest and the autostart network come up, as they do with
+the modular daemons. `systemctl enable` is enough here, unlike `libvirt-guests`:
+the extension looks for the enablement link, which survives from `ucore-hci`.
+Socket enablement counts too, which is how uCore HCI starts `libvirtd`.
+
+The two stacks do not run at once. A boot starts only the stack the
+enablement selects. Once `libvirtd` is enabled, starting it also stops the
+modular daemons, so they cannot keep the same sockets. While it is disabled,
+`systemctl start` of `libvirtd` or its sockets does nothing.
+
+To go back to the modular daemons, disable `libvirtd` and reboot:
+
+```sh
+sudo systemctl disable libvirtd.service libvirtd.socket libvirtd-ro.socket libvirtd-admin.socket
+```
+
+`disable` of the service also removes the sockets it enabled. Disable the
+sockets as well if they were enabled on their own.
+
 ### What `libvirt` leaves out
 
 These would more than double the size of the image or have little use on a
@@ -209,7 +242,6 @@ server. Guests and pools that need them stay defined but do not start.
 | Ceph disks and pools | `Unknown driver 'rbd'`, `missing backend for pool type 9 (rbd)` |
 | Gluster pools | `missing backend for pool type 11 (gluster)` |
 | Guest sound played on the host (`<audio type='alsa'>`, `pulseaudio` and others) | QEMU crashes: `process exited while connecting to monitor` or `QEMU unexpectedly closed the monitor` |
-| The single `libvirtd` daemon | `libvirtd.service` does not exist. The separate daemons, such as `virtqemud`, do its work. |
 
 On aarch64, QEMU also has no QXL graphics, no VGA-compatible virtio graphics
 (`virtio-vga`) and no VMware graphics (`vmvga`). New guests get plain virtio
@@ -232,8 +264,10 @@ sudo virsh net-autostart default
 ```
 
 Shut your guests down, switch to nano and reboot. Then enable the `libvirt`
-feature and reboot again. If you already switched, run this on nano instead, and
-then start your guests:
+feature and reboot again. If this host uses `libvirtd`, leave that enablement in
+place, or enable it again as shown above if it did not come across. Do not move
+that host to the modular daemons as part of the switch. If you already switched,
+run this on nano instead, and then start your guests:
 
 ```sh
 sudo virsh net-autostart default

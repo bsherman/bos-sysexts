@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 export target_image := ucore_reference
-export version := "2026.12.28-1"
+export version := "2026.12.29-4"
 export fedora_packages := "\
-    cockpit-machines libvirt-client libvirt-daemon-config-network \
+    cockpit-machines libvirt-client libvirt-daemon libvirt-daemon-config-network \
     libvirt-daemon-driver-interface libvirt-daemon-driver-network \
     libvirt-daemon-driver-nodedev libvirt-daemon-driver-nwfilter \
     libvirt-daemon-driver-qemu libvirt-daemon-driver-secret \
@@ -81,13 +81,69 @@ install-package root:
     rm -- "$root"/usr/lib/sysusers.d/{unbound,pcscd-sysusers}.conf "$root"/usr/lib/tmpfiles.d/unbound-libs.conf
     rm -f -- "$root"/usr/lib/sysusers.d/qatlib.conf
 
+    # The oneshot starts libvirtd only when the host enabled it. Its conditions
+    # are the same lines as libvirtd's, copied here so they cannot drift.
+    units="$root/usr/lib/systemd/system"
+    monolithic="$units/libvirtd.service.d/20-monolithic.conf"
+    starter="$units/libvirt-monolithic.service"
+    conditions=$(mktemp)
+    filled=$(mktemp)
+    trap 'rm -f -- "$conditions" "$filled"' EXIT
+    grep -E '^Condition[[:alnum:]]*=' "$monolithic" > "$conditions" || true
+    if [[ ! -s $conditions ]]; then
+        printf 'No enablement conditions in %s\n' "$monolithic" >&2
+        exit 1
+    fi
+    awk -v condfile="$conditions" '
+        BEGIN {
+            while ((getline line < condfile) > 0) {
+                conditions = conditions line "\n"
+            }
+        }
+        /^# BEGIN conditions$/ { print; printf "%s", conditions; skip = 1; next }
+        /^# END conditions$/ { skip = 0; next }
+        skip { next }
+        { print }
+    ' "$starter" > "$filled"
+    if ! grep -q '^Condition' "$filled"; then
+        printf 'Failed to fill conditions in %s\n' "$starter" >&2
+        exit 1
+    fi
+    install -m0644 "$filled" "$starter"
+
+    # A skipped start still applies Conflicts=. Fedora's modular units conflict
+    # with libvirtd's, so starting a disabled libvirtd would stop them. Remove
+    # those lines; the generator adds Conflicts= back on libvirtd hosts.
+    sed -i '/^Conflicts=libvirtd[-a-z]*\.\(service\|socket\)$/d' "$units"/virt*d.service "$units"/virt*.socket ||
+        { printf 'Failed to edit the modular units\n' >&2; exit 1; }
+    # libvirtd's sockets have no conditions of their own. Without these, a manual
+    # start takes the paths of the modular sockets.
+    for socket in libvirtd{,-ro,-admin,-tcp,-tls}.socket; do
+        install -d "$units/$socket.d"
+        { echo '[Unit]'; cat "$conditions"; } > "$units/$socket.d/20-monolithic.conf"
+        chmod 0644 "$units/$socket.d/20-monolithic.conf"
+    done
+
+    # Skip each modular unit when the host enabled libvirtd. The target wants
+    # both stacks; the drop-ins are what keeps them from running together.
+    # The oneshot must not get this drop-in: it is what starts libvirtd.
+    # virtqemud.service pulls in its sockets even when it is skipped itself.
+    snippet="$root/usr/lib/libvirt-sysext/not-with-libvirtd.conf"
+    { sed -n 's/^Wants=//p' "$units/libvirt-sysext.target"
+      echo virtqemud{,-ro,-admin}.socket; } | tr ' ' '\n' |
+        while read -r unit; do
+            [[ -n $unit && $unit != libvirtd.service && $unit != libvirt-monolithic.service ]] || continue
+            install -D -m0644 "$snippet" \
+                "$units/${unit}.d/10-not-with-libvirtd.conf"
+        done
+
 [private]
 check-package root:
     #!/usr/bin/env bash
     set -euo pipefail
     root=$1
     units="$root/usr/lib/systemd/system"
-    for command in virsh virt-install virtqemud virtnetworkd virtstoraged libvirt-dbus qemu-img swtpm_setup; do
+    for command in virsh virt-install virtqemud virtnetworkd virtstoraged libvirtd libvirt-dbus qemu-img swtpm_setup; do
         test -x "$root/usr/bin/$command" || { printf 'Missing %s\n' "$command" >&2; exit 1; }
     done
     just check-file "$root/usr/libexec/qemu-bridge-helper" 0:0:4755
@@ -95,10 +151,77 @@ check-package root:
     just check-link "$root/usr/share/factory/etc/libvirt/qemu/networks/autostart/default.xml" ../default.xml
     just check-file "$root/usr/lib/tmpfiles.d/libvirt-sysext.conf" 0:0:644
     just check-file "$units/virtnetworkd.service.d/10-firewalld.conf" 0:0:644
+    just check-file "$units/libvirtd.service.d/10-firewalld.conf" 0:0:644
+    just check-file "$units/libvirtd.service.d/20-monolithic.conf" 0:0:644
+    # The monolithic daemon starts networks itself, so it needs the same wait.
+    cmp -s "$units/libvirtd.service.d/10-firewalld.conf" \
+        "$units/virtnetworkd.service.d/10-firewalld.conf"
     grep -Fxq 'Upholds=libvirt-sysext.target' "$units/multi-user.target.d/10-libvirt.conf"
+    grep -Fxq 'Wants=libvirt-monolithic.service' "$units/libvirt-sysext.target"
+    # Wanting libvirtd directly is the bug: a skipped unit's Wants= and
+    # Conflicts= still run.
+    if grep -E '^Wants=' "$units/libvirt-sysext.target" | grep -Eq '(^| )libvirtd([.[:space:]]|$)'; then
+        printf 'libvirt-sysext.target must not want libvirtd directly\n' >&2
+        exit 1
+    fi
+    starter="$units/libvirt-monolithic.service"
+    just check-file "$starter" 0:0:644
+    grep -Fxq 'Type=oneshot' "$starter"
+    grep -Fxq 'ExecStart=/usr/bin/systemctl start libvirtd.service' "$starter"
+    if grep -Eq '^RemainAfterExit=yes' "$starter"; then
+        printf 'libvirt-monolithic.service must not stay active after starting libvirtd\n' >&2
+        exit 1
+    fi
+    if grep -Eq '^(Wants|Conflicts|Requires|Requisite|BindsTo|PartOf|Upholds|UpheldBy)=' "$starter"; then
+        printf 'libvirt-monolithic.service must not queue other units\n' >&2
+        exit 1
+    fi
+    if [[ -e $units/libvirt-monolithic.service.d/10-not-with-libvirtd.conf ]]; then
+        printf 'libvirt-monolithic.service must start when libvirtd is enabled\n' >&2
+        exit 1
+    fi
+    # The oneshot and libvirtd must test the same enablement links.
+    diff -u \
+        <(grep -E '^Condition[[:alnum:]]*=' "$units/libvirtd.service.d/20-monolithic.conf") \
+        <(grep -E '^Condition[[:alnum:]]*=' "$starter")
+    # Conflicts= on a disabled libvirtd, or on libvirtd in a modular unit, stops
+    # the modular stack even when the start is skipped.
+    if grep -rE '^Conflicts=.*libvirtd' "$units"/virt*; then
+        printf 'Modular units must not conflict with libvirtd\n' >&2
+        exit 1
+    fi
+    if grep -E '^Conflicts=virt' "$units"/libvirtd*.d/*.conf; then
+        printf 'Only the generator may make libvirtd conflict with modular units\n' >&2
+        exit 1
+    fi
+    stop="$root/usr/lib/libvirt-sysext/stop-modular.conf"
+    just check-file "$stop" 0:0:644
+    grep -Fxq 'Conflicts=virtqemud.service' "$stop"
+    grep -Fxq 'Conflicts=virtproxyd.socket' "$stop"
+    just check-file "$root/usr/lib/systemd/system-generators/libvirt-sysext-generator" 0:0:755
+    for socket in libvirtd{,-ro,-admin,-tcp,-tls}.socket; do
+        just check-file "$units/$socket" 0:0:644
+        diff -u \
+            <(grep -E '^Condition' "$units/libvirtd.service.d/20-monolithic.conf") \
+            <(grep -E '^Condition' "$units/$socket.d/20-monolithic.conf")
+    done
+    # Without this order, libvirt-guests runs before libvirtd is up, cannot
+    # connect, and leaves suspended guests off.
+    guests="$units/libvirt-guests.service.d/10-after-libvirtd.conf"
+    just check-file "$units/libvirt-guests.service" 0:0:644
+    just check-file "$guests" 0:0:644
+    grep -Fxq 'After=libvirt-monolithic.service libvirtd.service' "$guests"
     # A missing unit in Wants= is ignored at boot, so catch it here.
-    sed -n 's/^Wants=//p' "$units/libvirt-sysext.target" | tr ' ' '\n' | while read -r unit; do
+    # Modular units must refuse to start when libvirtd is enabled, or both
+    # stacks run. libvirtd's own Conflicts= stops them if they are already up.
+    snippet="$root/usr/lib/libvirt-sysext/not-with-libvirtd.conf"
+    just check-file "$snippet" 0:0:644
+    { sed -n 's/^Wants=//p' "$units/libvirt-sysext.target"
+      echo virtqemud{,-ro,-admin}.socket; } | tr ' ' '\n' | while read -r unit; do
+        [[ -n $unit && $unit != libvirt-monolithic.service ]] || continue
         just check-file "$units/$unit" 0:0:644
+        just check-file "$units/${unit}.d/10-not-with-libvirtd.conf" 0:0:644
+        cmp -s "$snippet" "$units/${unit}.d/10-not-with-libvirtd.conf"
     done
     # An older nano lacks these files, so check-tree would not notice them there.
     nano_files=$(find "$root/usr" -path '*/bin/swtpm' -o -name '*libtpms.so*' -o -name 'swtpm*.pp')
