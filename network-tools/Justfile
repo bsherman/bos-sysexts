@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export target_image := ucore_reference
+export version := "2026.12.29-1"
+# socat and ipcalc are already in nano, so only the missing tools are locked.
+export fedora_packages := "iperf3 netcat nmap"
+export bundle := "yes"
+export require_ucore_level := "yes"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    # nc and its man page are alternatives ghosts in both netcat and nmap-ncat.
+    # In the bOS images nmap-ncat wins the tie, so link nc to ncat directly, as
+    # the build does for ld and soelim.
+    ln -sfn ncat "$root/usr/bin/nc"
+    ln -sfn ncat.1.gz "$root/usr/share/man/man1/nc.1.gz"
+    # These packages ship nothing outside /usr, but keep the tree under /usr.
+    rm -rf -- "${root:?}/etc" "${root:?}/var" "${root:?}/run"
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    for command in nmap nping ncat netcat iperf3; do
+        just check-file "$root/usr/bin/$command" 0:0:755
+    done
+    just check-link "$root/usr/bin/nc" ncat
+    just check-link "$root/usr/share/man/man1/nc.1.gz" ncat.1.gz
+    # Nothing may listen on the network by itself: Fedora's iperf3 ships no
+    # unit, and the preset keeps it off if one ever appears.
+    test ! -e "$root/usr/lib/systemd/system/iperf3.service"
+    grep -Fxq 'disable iperf3.service' \
+        "$root/usr/lib/systemd/system-preset/00-bos-network-tools.preset"
+
+[private]
+check-runtime rootfs base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Variables in this script expand in the reference image.
+    # shellcheck disable=SC2016
+    just run-with-reference "$1" "$2" '
+        nmap --version
+        nping --version
+        ncat --version
+        iperf3 --version
+        nmap -sL 127.0.0.0/30
+    '

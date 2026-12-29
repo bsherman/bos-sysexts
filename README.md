@@ -160,6 +160,12 @@ modules and leaves `lm_sensors.service` and `fancontrol.service` disabled.
   `/etc/sensors3.conf`, `/etc/sysconfig/lm_sensors` and `/etc/fancontrol` stay
   when you turn the extension off, and apply again when you turn it back on.
 
+`network-tools` adds `nmap` and `iperf3`. It requires nano's sysext level.
+`socat` and `ipcalc` are already in nano. `nc` is `ncat`, the same program the
+other bOS images select, and `netcat` is installed beside it. The extension
+starts nothing: Fedora's `iperf3` ships no service, and a preset keeps
+`iperf3.service` off if one appears. Run `iperf3 -s` when you want a server.
+
 `libvirt` adds QEMU/KVM, `virsh` and `virt-install`. It requires nano's sysext
 level. Enable the feature and reboot; `virsh -c qemu:///system` then works, with
 a `default` NAT network. Members of the `libvirt` group can use it without
