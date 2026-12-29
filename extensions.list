@@ -18,3 +18,4 @@ network-tools     x86_64,aarch64  network-tools
 mergerfs          x86_64,aarch64  mergerfs
 libvirt           x86_64,aarch64  libvirt
 nfs-server        x86_64,aarch64  nfs-server
+samba             x86_64,aarch64  samba

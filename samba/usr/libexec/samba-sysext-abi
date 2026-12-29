@@ -1,0 +1,79 @@
+#!/usr/bin/bash
+# Refuse to leave this extension merged when its Samba ABI does not match the base.
+# systemd's SYSEXT_LEVEL is the Fedora-wide ucore-NN level, so it cannot do this.
+set -euo pipefail
+
+abi_file=/usr/lib/extension-release.d/samba-abi
+
+# Re-exec from /run so unmerging this extension cannot remove the script mid-run.
+if [[ ${SAMBA_SYSEXT_REEXEC:-} != 1 && -d /run && -w /run ]]; then
+    install -d -m 0755 /run/samba-sysext
+    install -m 0755 "$0" /run/samba-sysext/abi-check
+    install -m 0644 "$abi_file" /run/samba-sysext/samba-abi
+    export SAMBA_SYSEXT_REEXEC=1
+    export SAMBA_SYSEXT_ABI_FILE=/run/samba-sysext/samba-abi
+    exec /run/samba-sysext/abi-check
+fi
+
+abi_file=${SAMBA_SYSEXT_ABI_FILE:-$abi_file}
+
+refuse() {
+    printf 'samba-sysext: %s\n' "$1" >&2
+    install -d -m 0700 /run/samba-sysext
+    printf '%s\n' "$1" > /run/samba-sysext/refusal
+    # A server started before a refresh would otherwise outlive its units.
+    timeout 60 systemctl stop --no-block smb.service nmb.service samba-bgqd.service || true
+    # An empty directory here is found before /var/lib/extensions/samba.raw, so
+    # refresh skips the image. Drop the mask afterwards so a later matching
+    # image can merge. If refresh fails, leave the mask until reboot.
+    install -d -m 0755 /run/extensions/samba
+    if ! timeout 60 systemd-sysext refresh; then
+        printf 'samba-sysext: could not unmerge the extension; it stays masked until reboot\n' >&2
+        exit 1
+    fi
+    rm -rf -- /run/extensions/samba
+    # A start that raced the unmerge fails on a unit that no longer exists.
+    timeout 60 systemctl reset-failed smb.service nmb.service samba-bgqd.service 2>/dev/null || true
+    # Fail, so systemctl shows the refusal and a later merge checks again.
+    exit 1
+}
+
+if [[ ! -f $abi_file ]]; then
+    refuse 'refusing to activate: the extension has no Samba ABI record.'
+fi
+
+expected=$(sed -n 's/^SAMBA_ABI=//p' "$abi_file")
+if [[ ! $expected =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+    refuse 'refusing to activate: the Samba ABI record is invalid.'
+fi
+
+read -r -a packages <<< "$(sed -n 's/^PACKAGES=//p' "$abi_file")"
+if (( ${#packages[@]} == 0 )); then
+    refuse 'refusing to activate: the Samba ABI record lists no base packages.'
+fi
+
+mismatch=()
+for package in "${packages[@]}"; do
+    if ! version=$(rpm -q --qf '%{VERSION}' "$package" 2>/dev/null); then
+        mismatch+=("$package is not installed")
+        continue
+    fi
+    if [[ $version != "$expected" ]]; then
+        mismatch+=("$package $version")
+    fi
+done
+
+if (( ${#mismatch[@]} > 0 )); then
+    detail=$(printf '%s, ' "${mismatch[@]}")
+    detail=${detail%, }
+    base_version=$(rpm -q --qf '%{VERSION}' samba-client-libs 2>/dev/null || true)
+    if [[ ! $base_version =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+        base_version=$expected
+    fi
+    refuse "refusing to activate: this extension is Samba ${expected}, but the base has ${detail}. The file server is not merged. Install a samba extension built for Samba ${base_version}, or update the base to Samba ${expected}. CIFS, sssd and adcli keep using the client libraries in the base."
+fi
+
+# Clear what an earlier, refused image left behind.
+rm -f -- /run/samba-sysext/refusal
+systemctl reset-failed 'samba-sysext-abi@*.service' 2>/dev/null || true
+exit 0
