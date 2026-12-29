@@ -1,0 +1,4 @@
+# Fedora 45
+cb4021002c502993e250288b886c2d1a7aae9c0e2185bd9f3914d688049f9643 https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/n/nfs-utils-2.9.2-1.rc1.fc45.1.aarch64.rpm
+fd259552ddc217d6675deebde686aaf89cb487466efd2084e2c9d8103451e827 https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/q/quota-4.11-4.fc45.aarch64.rpm
+949978f870ef4b854d0d2e544ff5b1ff7c90fdab65947dfcdb292b96ea412c64 https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/q/quota-nls-4.11-4.fc45.noarch.rpm
