@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: Apache-2.0
+
+export target_image := ucore_reference
+export version := "2026.12.29-4"
+export fedora_packages := "samba samba-usershares"
+export bundle := "yes"
+export require_ucore_level := "yes"
+
+import '../sysext.just'
+
+[private]
+install-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    factory="$root/usr/share/factory/etc"
+    install -d "$factory"
+    mv "$root/etc/pam.d" "$root/etc/samba" "$factory/"
+    # The rest is an LDAP server schema and empty directories for CUPS.
+    rm -rf -- "${root:?}/etc" "${root:?}/var"
+
+    # Extensions merge after systemd plans the boot, so WantedBy= is missed.
+    sed -i 's/^WantedBy=/UpheldBy=/' "$root"/usr/lib/systemd/system/{smb,nmb,samba-bgqd}.service
+
+    # SYSEXT_LEVEL is ucore-NN for the whole Fedora release. Record the private
+    # ABI smbd actually requires so activation can refuse a newer base.
+    mapfile -t symbols < <(grep -a -o -E 'SAMBA_[0-9.]+_PRIVATE_SAMBA' "$root/usr/bin/smbd" | sort -u)
+    if (( ${#symbols[@]} != 1 )); then
+        printf 'smbd must require one Samba private ABI, found: %s\n' "${symbols[*]:-none}" >&2
+        exit 1
+    fi
+    version=${symbols[0]#SAMBA_}
+    version=${version%_PRIVATE_SAMBA}
+    if [[ ! $version =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+        printf 'Unexpected Samba private ABI: %s\n' "${symbols[0]}" >&2
+        exit 1
+    fi
+    install -d "$root/usr/lib/extension-release.d"
+    printf '%s\n' "SAMBA_ABI=$version" \
+        'PACKAGES=samba-client-libs samba-common samba-core-libs samba-ndr-libs libwbclient libsmbclient libldb' \
+        > "$root/usr/lib/extension-release.d/samba-abi"
+
+    # Name the check after this image. See samba-sysext-abi@.service.
+    install -d "$root/usr/lib/systemd/system/sysinit.target.upholds"
+    ln -s ../samba-sysext-abi@.service \
+        "$root/usr/lib/systemd/system/sysinit.target.upholds/samba-sysext-abi@$(just image-version).service"
+
+[private]
+check-package root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    root=$1
+    for command in smbd nmbd smbpasswd pdbedit smbstatus smbcontrol testparm net; do
+        just check-file "$root/usr/bin/$command" 0:0:755
+    done
+    for unit in smb nmb samba-bgqd; do
+        just check-file "$root/usr/lib/systemd/system/$unit.service" 0:0:644
+        grep -Fxq 'UpheldBy=multi-user.target' "$root/usr/lib/systemd/system/$unit.service"
+    done
+    just check-file "$root/usr/share/factory/etc/samba/usershares.conf" 0:0:644
+    just check-file "$root/usr/share/factory/etc/pam.d/samba" 0:0:644
+    just check-file "$root/usr/lib/tmpfiles.d/samba-sysext.conf" 0:0:644
+    just check-file "$root/usr/lib/sysusers.d/samba-usershares.conf" 0:0:644
+    # smb.conf comes from nano's samba-common. Shipping one would hide it.
+    test ! -e "$root/usr/share/factory/etc/samba/smb.conf"
+    test ! -e "$root/etc"
+    grep -Fxq $'\tusershare max shares = 100' \
+        "$root/usr/share/factory/etc/samba/usershares.conf"
+    grep -Fxq $'\tusershare allow guests = yes' \
+        "$root/usr/share/factory/etc/samba/usershares.conf"
+    for unit in smb nmb samba-bgqd; do
+        grep -Fxq "disable $unit.service" \
+            "$root/usr/lib/systemd/system-preset/00-bos-samba.preset"
+    done
+    just check-file "$root/usr/libexec/samba-sysext-abi" 0:0:755
+    just check-file "$root/usr/lib/systemd/system/samba-sysext-abi@.service" 0:0:644
+    just check-link \
+        "$root/usr/lib/systemd/system/sysinit.target.upholds/samba-sysext-abi@$(just image-version).service" \
+        ../samba-sysext-abi@.service
+    just check-file "$root/usr/lib/extension-release.d/samba-abi" 0:0:644
+    mapfile -t symbols < <(grep -a -o -E 'SAMBA_[0-9.]+_PRIVATE_SAMBA' "$root/usr/bin/smbd" | sort -u)
+    if (( ${#symbols[@]} != 1 )); then
+        printf 'smbd must require one Samba private ABI, found: %s\n' "${symbols[*]:-none}" >&2
+        exit 1
+    fi
+    recorded=$(sed -n 's/^SAMBA_ABI=//p' "$root/usr/lib/extension-release.d/samba-abi")
+    symbol_version=${symbols[0]#SAMBA_}
+    symbol_version=${symbol_version%_PRIVATE_SAMBA}
+    if [[ $recorded != "$symbol_version" ]]; then
+        printf 'samba-abi records %s, but smbd requires %s\n' "$recorded" "$symbol_version" >&2
+        exit 1
+    fi
+    grep -Fxq 'PACKAGES=samba-client-libs samba-common samba-core-libs samba-ndr-libs libwbclient libsmbclient libldb' \
+        "$root/usr/lib/extension-release.d/samba-abi"
+
+[private]
+check-runtime rootfs base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rootfs=$1
+    base=$2
+    expected=$(sed -n 's/^SAMBA_ABI=//p' "$rootfs/usr/lib/extension-release.d/samba-abi")
+    read -r -a packages <<< "$(sed -n 's/^PACKAGES=//p' "$rootfs/usr/lib/extension-release.d/samba-abi")"
+    for package in "${packages[@]}"; do
+        version=$(rpm --root "$base" --dbpath /usr/share/rpm -q --qf '%{VERSION}' "$package")
+        if [[ $version != "$expected" ]]; then
+            printf '%s is %s in %s, but the extension requires Samba %s\n' \
+                "$package" "$version" "$target_image" "$expected" >&2
+            exit 1
+        fi
+    done
+    # Variables in this script expand in the reference image.
+    # shellcheck disable=SC2016
+    just run-with-reference "$rootfs" "$base" '
+        /usr/libexec/samba-sysext-abi
+        smbd --version
+        net --version
+        # Samba loads much of its code as plugins, tied to the exact version in nano.
+        for file in /usr/bin/{smbd,nmbd,net,pdbedit} /usr/libexec/samba/* \
+            /usr/lib64/samba/{auth,ldb,vfs}/*.so; do
+            if ! libraries=$(ldd "$file" 2>&1) || [[ $libraries == *"not found"* ]]; then
+                printf "%s: %s\n" "$file" "$libraries" >&2
+                exit 1
+            fi
+        done
+    '

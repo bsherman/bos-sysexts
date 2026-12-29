@@ -1,0 +1,11 @@
+# Fedora 45
+cc08f35ce9bfed1d8e00cfa1a380edbd56e67d5bf8b46b627e833269464eb118 https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/os/Packages/a/avahi-libs-0.9~rc2-9.fc45.aarch64.rpm
+75fab511f9c5a08b939730b8193b376e572cc8cb437f93cb45891f57390b7915 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/cups-filesystem-2.4.21-3.fc45.noarch.rpm
+34b712e157f8e832fd833a5d4afe481bfb82b9b61e772060a2a21a99d040bdc5 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/cups-libs-2.4.21-3.fc45.aarch64.rpm
+fdf040ce791c1beb4c4a6a916ae0ed672b7d56558cce060c565aa6e7a4811714 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/libnetapi-4.25.1-1.fc45.aarch64.rpm
+18fef0e9e922200a288300765c1a580b664e0da675fe96f0b6e6fcce2d152196 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/samba-4.25.1-1.fc45.aarch64.rpm
+e4d509c8156169ea7d03c85b837ad39e8ec4d832dfe1072d66dd67bd285ee74c https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/samba-common-tools-4.25.1-1.fc45.aarch64.rpm
+4eafdb6a8c70164557fb3e23bb26b4bfd25603be094ce2fc0044fefe8160b379 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/samba-dcerpc-4.25.1-1.fc45.aarch64.rpm
+f534400737a38fdf069d00ccf6ddf1b2d2920b1c06a3c7f3894238761e6118a3 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/samba-ldb-ldap-modules-4.25.1-1.fc45.aarch64.rpm
+85bb0d2e62df5d1d7c3ba06c3c63e4a84e39fe308f4f11c4382af6066f5d8772 https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/samba-libs-4.25.1-1.fc45.aarch64.rpm
+4d74e06cb8737521720be6c68f95155aa207b57fcea33b76036fbf6891589a8a https://fedoraproject-updates-archive.fedoraproject.org/fedora/45/aarch64/samba-usershares-4.25.1-1.fc45.noarch.rpm
