@@ -1,0 +1,83 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# unrar-free takes a name ending in digits, such as receipts2026.rar, for one
+# volume of a set, and then reads its neighbour receipts2025.rar instead. Give
+# it such an archive under a neutral name, unless the RAR header says it is a
+# volume.
+set -euo pipefail
+
+# Read the RAR5 variable-length integer at $pos of $header into $value.
+read_vint() {
+    local byte shift=0
+    value=0
+    while ((pos + 2 <= ${#header} && shift < 63)); do
+        byte=$((16#${header:pos:2}))
+        pos=$((pos + 2))
+        value=$((value | (byte & 127) << shift))
+        shift=$((shift + 7))
+        ((byte & 128)) || return 0
+    done
+    return 1
+}
+
+is_volume() {
+    local header pos value flags
+    header=$(od -An -v -tx1 -N64 -- "$1" 2>/dev/null | tr -d ' \n') || return 1
+    case $header in
+        526172211a0700????73??*) # RAR 4
+            ((16#${header:20:2} & 1))
+            ;;
+        526172211a070100*) # RAR 5: CRC, size, type, flags, optional sizes
+            pos=24
+            read_vint && read_vint && ((value == 1)) && read_vint || return 1
+            flags=$value
+            if ((flags & 1)); then read_vint || return 1; fi
+            if ((flags & 2)); then read_vint || return 1; fi
+            read_vint && ((value & 1))
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# Find the archive argument the way unrar-free parses its command line.
+args=("$@")
+index=0
+compat=no
+if (($# > 2)) && [[ $1 =~ ^(e|l|lt|lb|p|t|v|vt|vb|x|y)$ ]]; then
+    compat=yes
+    index=1
+fi
+while ((index < $#)); do
+    case ${args[index]} in
+        --)
+            index=$((index + 1))
+            break
+            ;;
+        --*=*) ;;
+        --o*) [[ $compat == yes ]] || index=$((index + 1)) ;;
+        --*) ;;
+        -i | -[xtPfV]*i) [[ $compat == yes ]] || index=$((index + 1)) ;;
+        -?*) ;;
+        *) break ;;
+    esac
+    index=$((index + 1))
+done
+
+if ((index < $#)) && [[ -f ${args[index]} ]]; then
+    archive=$(realpath -- "${args[index]}")
+    name=${archive##*/}
+    if [[ ${name%.[Rr][Aa][Rr]} == *[0-9] ]] && ! is_volume "$archive"; then
+        work=$(mktemp -d /var/tmp/unrar.XXXXXX)
+        trap 'rm -rf -- "$work"' EXIT
+        # A hard link costs nothing. Copy when the file system does not allow one.
+        ln -- "$archive" "$work/archive.rar" 2>/dev/null ||
+            cp --reflink=auto -- "$archive" "$work/archive.rar"
+        args[index]=$work/archive.rar
+        status=0
+        unrar-free "${args[@]}" || status=$?
+        exit "$status"
+    fi
+fi
+
+exec unrar-free "$@"

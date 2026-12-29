@@ -141,6 +141,14 @@ plain `stop`.
 `filesystem-tools` adds `duperemove`, exFAT tools and F2FS tools. It requires
 nano's sysext level and leaves the base tools for ext4, XFS and Btrfs in place.
 
+`archive-tools` adds `7z`, `lzip`, `unrar`, `unzip` and `zip`. It requires nano's
+sysext level and ships the same packages that the other bOS images install.
+`unrar` runs `unrar-free`: it unpacks RAR archives but cannot create them.
+`unrar-free` takes a name ending in digits for one volume of a set and can
+unpack a neighbour instead. `unrar` gives such a standalone archive a neutral
+name in `/var/tmp` first, which `unrar` then shows in its messages. It uses a
+hard link, or a copy where that is not possible.
+
 `system-tools` adds `lm_sensors` and `usbutils`. `sensors` shows what the loaded
 drivers report, and `lsusb` lists USB devices. The extension loads no kernel
 modules and leaves `lm_sensors.service` and `fancontrol.service` disabled.
