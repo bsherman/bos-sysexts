@@ -1,0 +1,13 @@
+[Transfer]
+Features=network-tools
+Verify=false
+
+[Source]
+Type=url-file
+Path=https://github.com/bsherman/bos-sysexts/releases/download/network-tools/
+MatchPattern=network-tools-@v-%w-%a.raw
+
+[Target]
+Type=regular-file
+Path=/var/lib/extensions.d/
+MatchPattern=network-tools-@v-%w-%a.raw
