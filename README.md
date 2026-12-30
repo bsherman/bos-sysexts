@@ -666,5 +666,24 @@ sudo updex catalog add bos/1password-gui --no-refresh
 Reboot to activate the image. If you use the catalog on nano, keep each
 extension under just one install method.
 
+If `1password-gui` is missing from the KDE menu after the reboot, KDE may still
+be using its saved list of apps. It keeps one list per user and may not notice an
+app that came with an extension.
+
+bOS KDE images published since 29 December 2026 (UTC) fix this: after the
+reboot, KDE rebuilds the list when you log in, and the app's icon shows too. To
+check that your image has the fix, run
+`systemctl cat bos-kde-menu-refresh.service`. If the service is not found, update
+bOS and reboot.
+
+On other KDE systems, refresh the list as the logged-in user, without `sudo`. The
+app may still have no icon after this.
+
+```sh
+kbuildsycoca6 --noincremental
+```
+
+This does not cover GNOME.
+
 The build code is Apache-2.0. Portions adapted from fedora-sysexts are
 credited in `sysext.just` and covered by `LICENSES/MIT.txt`.
