@@ -2,14 +2,8 @@
 # is missed. multi-user.target upholds this target, which starts them once per
 # boot. Upholding virtqemud.service itself would restart it each time it exits
 # for being idle.
-#
-# Both stacks are wanted. libvirt-monolithic.service starts libvirtd only when
-# the host enabled it, and drop-ins skip the modular units in that case, so the
-# two never run together. Do not want libvirtd.service here: a skipped unit's
-# Wants= and Conflicts= still run.
 [Unit]
 Description=libvirt daemons from the libvirt extension
-Wants=libvirt-monolithic.service
 Wants=virtqemud.service
 Wants=virtnetworkd.socket virtnetworkd-ro.socket
 Wants=virtstoraged.socket virtstoraged-ro.socket

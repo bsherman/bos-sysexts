@@ -1,0 +1,14 @@
+[Unit]
+Description=Refuse the Samba extension if it does not match the base
+DefaultDependencies=no
+After=systemd-sysext.service
+Before=sysinit.target multi-user.target
+Before=smb.service nmb.service samba-bgqd.service sssd.service
+
+# The instance is the image version. A refresh that brings in another image
+# starts a new instance, so it is checked too. The base cannot change without a
+# reboot, so the same image needs no second check.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/samba-sysext-abi

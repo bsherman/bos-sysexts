@@ -1,0 +1,3 @@
+disable smb.service
+disable nmb.service
+disable samba-bgqd.service

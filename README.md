@@ -142,6 +142,14 @@ plain `stop`.
 `filesystem-tools` adds `duperemove`, exFAT tools and F2FS tools. It requires
 nano's sysext level and leaves the base tools for ext4, XFS and Btrfs in place.
 
+`archive-tools` adds `7z`, `lzip`, `unrar`, `unzip` and `zip`. It requires nano's
+sysext level and ships the same packages that the other bOS images install.
+`unrar` runs `unrar-free`: it unpacks RAR archives but cannot create them.
+`unrar-free` takes a name ending in digits for one volume of a set and can
+unpack a neighbour instead. `unrar` gives such a standalone archive a neutral
+name in `/var/tmp` first, which `unrar` then shows in its messages. It uses a
+hard link, or a copy where that is not possible.
+
 `system-tools` adds `lm_sensors` and `usbutils`. `sensors` shows what the loaded
 drivers report, and `lsusb` lists USB devices. The extension loads no kernel
 modules and leaves `lm_sensors.service` and `fancontrol.service` disabled.
@@ -203,40 +211,6 @@ sudo systemctl start libvirt-guests.service
 Use `add-wants` as shown. After `systemctl enable`, the service would not start
 at boot, because systemd plans the boot before it sees the extension.
 
-### Modular daemons, or `libvirtd`
-
-New hosts get the modular daemons, such as `virtqemud`. `virsh -c qemu:///system`
-reaches them through `virtproxyd`. That is the default: enable the feature and
-reboot, and do not enable `libvirtd`.
-
-Hosts that already use `libvirtd`, as the uCore HCI docs describe, should keep
-using it. Migrating away is a later change. Enable it and reboot:
-
-```sh
-sudo systemctl enable libvirtd.service
-```
-
-The extension sees that enablement and starts `libvirtd` instead of the modular
-daemons. An autostart guest and the autostart network come up, as they do with
-the modular daemons. `systemctl enable` is enough here, unlike `libvirt-guests`:
-the extension looks for the enablement link, which survives from `ucore-hci`.
-Socket enablement counts too, which is how uCore HCI starts `libvirtd`.
-
-The two stacks do not run at once. A boot starts only the stack the
-enablement selects. Once `libvirtd` is enabled, starting it also stops the
-modular daemons, so they cannot keep the same sockets. `systemctl start` of the
-other stack does nothing: of `libvirtd` or its sockets while it is disabled, and
-of a modular daemon or its sockets while it is enabled.
-
-To go back to the modular daemons, disable `libvirtd` and reboot:
-
-```sh
-sudo systemctl disable libvirtd.service libvirtd.socket libvirtd-ro.socket libvirtd-admin.socket
-```
-
-`disable` of the service also removes the sockets it enabled. Disable the
-sockets as well if they were enabled on their own.
-
 ### What `libvirt` leaves out
 
 These would more than double the size of the image or have little use on a
@@ -249,6 +223,7 @@ server. Guests and pools that need them stay defined but do not start.
 | Ceph disks and pools | `Unknown driver 'rbd'`, `missing backend for pool type 9 (rbd)` |
 | Gluster pools | `missing backend for pool type 11 (gluster)` |
 | Guest sound played on the host (`<audio type='alsa'>`, `pulseaudio` and others) | QEMU crashes: `process exited while connecting to monitor` or `QEMU unexpectedly closed the monitor` |
+| The single `libvirtd` daemon | `libvirtd.service` does not exist. The separate daemons, such as `virtqemud`, do its work. |
 
 On aarch64, QEMU also has no QXL graphics, no VGA-compatible virtio graphics
 (`virtio-vga`) and no VMware graphics (`vmvga`). New guests get plain virtio
@@ -271,10 +246,8 @@ sudo virsh net-autostart default
 ```
 
 Shut your guests down, switch to nano and reboot. Then enable the `libvirt`
-feature and reboot again. If this host uses `libvirtd`, leave that enablement in
-place, or enable it again as shown above if it did not come across. Do not move
-that host to the modular daemons as part of the switch. If you already switched,
-run this on nano instead, and then start your guests:
+feature and reboot again. If you already switched, run this on nano instead, and
+then start your guests:
 
 ```sh
 sudo virsh net-autostart default
@@ -347,6 +320,144 @@ sudo systemctl disable --now nfs-server.service
 sudo updex features disable nfs-server --component bos
 sudo rm /var/lib/extensions/nfs-server.raw /var/lib/extensions.d/nfs-server-*.raw
 ```
+
+`samba` adds the file server and user shares that the `ucore` image includes,
+and that nano leaves out. It requires nano's sysext level. Nano already has the
+Samba client libraries, through `cifs-utils`, `sssd` and `adcli`. This extension
+matches that version and does not replace those files. Nothing listens until
+you start the service: `smb.service`, `nmb.service` and `samba-bgqd.service`
+stay disabled.
+
+The extension stays merged only when that version matches the base. The check
+runs at boot and whenever a refresh brings in another samba image. On a mismatch
+the extension is unmerged and the file server is stopped. You see the server
+commands and units disappear, `samba-sysext-abi@<image version>.service` in
+`systemctl --failed`, and both versions in:
+
+```sh
+journalctl -b -u 'samba-sysext-abi@*'
+```
+
+CIFS, `sssd` and `adcli` keep using the client libraries in the base. To recover,
+run a samba extension and a base with the same Samba version. After a base
+update, install the extension built for it with
+`sudo updex features update --component bos` and reboot; until one is published,
+`sudo bootc rollback` and a reboot return to the previous base. Updex can also
+fetch an extension that is newer than the base, which is refused in the same way
+until you update the base. Your settings and passwords are kept. If you recover without a reboot, the
+failed unit stays listed until the next one.
+
+The stock `/etc/samba/smb.conf` comes from the base image. It has home and
+printer shares, and no guest share. The extension adds
+`/etc/samba/usershares.conf` only when that file is missing, the same file
+`ucore` ships. It never rewrites a file that is already in `/etc/samba`.
+
+Enable the feature and reboot, then:
+
+```sh
+sudo useradd -M -s /sbin/nologin shareuser
+sudo smbpasswd -a shareuser
+sudo mkdir -p /var/srv/share
+sudo chown shareuser:shareuser /var/srv/share
+printf '[share]\npath = /var/srv/share\nread only = no\nvalid users = shareuser\n' | \
+    sudo tee -a /etc/samba/smb.conf
+sudo semanage fcontext -a -t samba_share_t '/var/srv/share(/.*)?'
+sudo restorecon -R /var/srv/share
+sudo firewall-cmd --permanent --add-service=samba
+sudo firewall-cmd --reload
+sudo systemctl enable --now smb.service
+```
+
+`semanage` is in the base image. A share that is not labeled `samba_share_t` is
+denied while SELinux is enforcing. To export a tree you cannot relabel, such as
+a disk you do not manage, turn on the boolean instead and leave it on:
+
+```sh
+sudo setsebool -P samba_export_all_rw on
+```
+
+That boolean lets Samba read and write every file the service can reach. Prefer
+a label on the share. `firewall-cmd` opens TCP 139 and 445 on the running
+firewall zone. Without it, clients on another host are dropped.
+
+`nmb.service` is only needed for old NetBIOS name browsing. SMB2 and SMB3
+clients connect by address without it. `samba-bgqd.service` is the print queue.
+Leave both disabled unless you use those.
+
+User shares work as on `ucore`. Add the user to the `usershares` group, then
+that user can publish a directory they own:
+
+```sh
+sudo usermod -aG usershares shareuser
+sudo -u shareuser mkdir -p /var/srv/share/mine
+sudo -u shareuser net usershare add mine /var/srv/share/mine '' 'shareuser:F'
+```
+
+`usershare allow guests = yes` is the `ucore` setting, so a user can pass
+`guest_ok=y` to `net usershare add`. Until someone does, the server shares
+nothing to guests. An anonymous login still succeeds and can list the share
+names, but it cannot open a share that does not allow guests. To refuse the
+listing too, set `restrict anonymous = 2` in the `[global]` section of
+`/etc/samba/smb.conf` and restart `smb.service`.
+
+Passwords are stored in `/var/lib/samba/private`, which the base image creates.
+That directory and `/etc/samba` stay when you update the extension or turn it
+off. To turn it off, disable the services first so a missing unit is not left
+enabled, then remove the feature:
+
+```sh
+sudo systemctl disable --now smb.service nmb.service samba-bgqd.service
+sudo updex features disable samba --component bos
+sudo rm /var/lib/extensions/samba.raw /var/lib/extensions.d/samba-*.raw
+```
+
+Reboot. CIFS mounts, `sssd` and `adcli` keep using the client libraries in the
+base image.
+
+### For uCore
+
+The base and this extension move together. Nano keeps the client stack at one
+Samba version and does not install the server packages. `SYSEXT_LEVEL` stays
+`ucore-45`: systemd compares that field as one exact string, and every uCore
+extension for this Fedora release uses it, so it cannot name the Samba ABI.
+The extension records the private symbol `smbd` requires
+(`SAMBA_<version>_PRIVATE_SAMBA`) and compares it with the base when the
+extension is activated: at boot, and when a refresh merges another image. The
+check does not repeat for the same image, because the base cannot change without
+a reboot.
+
+When nano's client packages change, lock this extension to that version and
+bump the dated release:
+
+```sh
+podman unshare just lock-rpms samba x86_64
+podman unshare just lock-rpms samba aarch64
+```
+
+Publish the new extension together with the nano that carries the new packages.
+A host that has only one of the two has no file server until it has both. On
+nano those packages are currently 4.25.1.
+
+- `samba-common`, `samba-client-libs`, `samba-core-libs`, `samba-ndr-libs`,
+  `libwbclient`, `libsmbclient` and `libldb`. `cifs-utils`, `sssd` and `adcli`
+  stay in the base and pull these in. The extension must not replace their
+  files. `libtevent` stays in the base and moves with these packages; the
+  extension does not replace it.
+- `samba-common`'s `/etc/samba/smb.conf`, with no guest share, and its
+  `printadmin` group.
+- `/var/lib/samba/private`, mode `0700`, from the base tmpfiles. The password
+  database lives there, not in the extension.
+- SELinux policy that defines `smbd_t` and `samba_share_t`. That is
+  `selinux-policy-targeted`. nano does not install `samba-selinux`.
+- firewalld's `samba` service. It is already in the firewalld package.
+
+Do not install the server packages in the base: `samba`,
+`samba-common-tools`, `samba-dcerpc`, `samba-ldb-ldap-modules`, `samba-libs`
+and `samba-usershares`. uCore's image currently ships those at 4.25.3. To move
+that server into this extension, drop those packages, keep the client
+libraries, and lock this extension to the client version in the image. The
+extension brings `cups-libs` for the printer shares in the stock `smb.conf`;
+the base does not need CUPS.
 
 ## Install features on nano
 
