@@ -1,13 +1,44 @@
 # SPDX-License-Identifier: Apache-2.0
 
 export target_image := ucore_reference
-export version := "2026.12.27-2"
-export fedora_packages := "libvirt-client libvirt-daemon-config-network libvirt-daemon-driver-network libvirt-daemon-driver-qemu libvirt-daemon-driver-storage-core qemu-kvm-core virt-install"
+export version := "2026.12.30-1"
+export fedora_packages := "\
+    cockpit-machines libvirt-client libvirt-daemon-config-network \
+    libvirt-daemon-driver-interface libvirt-daemon-driver-network \
+    libvirt-daemon-driver-nodedev libvirt-daemon-driver-nwfilter \
+    libvirt-daemon-driver-qemu libvirt-daemon-driver-secret \
+    libvirt-daemon-driver-storage-core libvirt-daemon-driver-storage-disk \
+    libvirt-daemon-driver-storage-iscsi libvirt-daemon-driver-storage-iscsi-direct \
+    libvirt-daemon-driver-storage-logical libvirt-daemon-driver-storage-mpath \
+    libvirt-daemon-driver-storage-scsi libvirt-daemon-plugin-lockd \
+    libvirt-daemon-proxy libvirt-ssh-proxy qemu-audio-spice qemu-block-curl \
+    qemu-block-iscsi qemu-block-nfs qemu-block-ssh qemu-char-spice \
+    qemu-device-display-virtio-gpu qemu-device-display-virtio-gpu-pci \
+    qemu-device-uefi-vars qemu-device-usb-host qemu-device-usb-redirect \
+    qemu-device-usb-smartcard qemu-kvm-core qemu-pr-helper virt-install virtiofsd"
+# Fedora builds these for aarch64 too, but QEMU has no such devices there.
+export fedora_packages_x86_64 := "\
+    qemu-device-display-qxl qemu-device-display-virtio-vga"
 export bundle := "yes"
 export require_ucore_level := "yes"
-# Nano supplies these. The lock keeps them so the RPM dependency check also
-# passes on a nano without them, where libvirt offers no virtual TPM.
-export transaction_only_packages := "libtpms swtpm swtpm-libs swtpm-selinux"
+# libvirt remembers what QEMU can do until the file times of QEMU change. With
+# the same time in every image, an update would keep the old answers.
+export dated_files := "yes"
+# SPICE's RPMs ask for Mesa, LLVM, X11 and fonts, but the libraries shipped here
+# never load them. The lock keeps them only for the RPM dependency check, and
+# check-libraries fails the build if one is needed after all.
+export transaction_only_packages := "\
+    abattis-cantarell-vf-fonts alsa-lib cairo cdparanoia-libs \
+    default-fonts-core-sans fontconfig fonts-filesystem freetype fribidi \
+    google-noto-fonts-common google-noto-sans-vf-fonts graphene graphite2 \
+    harfbuzz iso-codes libX11 libX11-common libX11-xcb libXau libXext libXft \
+    libXi libXrender libXv libXxf86vm libdatrie libglvnd libglvnd-egl \
+    libglvnd-glx libogg libthai libtheora libvisual libvorbis \
+    libwayland-client libwayland-cursor libwayland-egl libxcb libxshmfence \
+    llvm-filesystem llvm-libs mesa-dri-drivers mesa-filesystem mesa-libEGL \
+    mesa-libGL pango spirv-tools-libs xml-common"
+# It has file capabilities, which the build cannot keep. Nothing here uses it.
+export unshipped_files := "/usr/libexec/gstreamer-1.0/gst-ptp-helper"
 
 import '../sysext.just'
 
@@ -28,10 +59,26 @@ install-package root:
     install -m0644 "$root"/etc/libvirt/*.conf "$factory/"
     install -Dm0644 "$root/etc/modprobe.d/vhost.conf" "$root/usr/lib/modprobe.d/vhost.conf"
     install -m0644 "$root"/etc/swtpm* "$root/usr/share/factory/etc/"
+    for file in qemu/bridge.conf ssh/ssh_config.d/30-libvirt-ssh-proxy.conf; do
+        install -Dm0644 "$root/etc/$file" "$root/usr/share/factory/etc/$file"
+    done
     rm -rf -- "${root:?}/etc" "${root:?}/run" "${root:?}/var"
 
+    # Fedora lists this directory in /etc/ld.so.conf.d, which an extension can't
+    # do. Without the library, virtstoraged does not start.
+    ln -s iscsi/libiscsi.so.11 "$root/usr/lib64/libiscsi.so.11"
+
+    # SPICE links to a few GStreamer libraries. It has its own video encoder, so
+    # it works without the plugins, which need Mesa and X11.
+    rm -r -- "$root/usr/lib64/gstreamer-1.0" "$root/usr/libexec/gstreamer-1.0" \
+        "$root"/usr/bin/gst-*-1.0 "$root"/usr/lib64/girepository-1.0/Gst*.typelib \
+        "$root"/usr/share/bash-completion/{completions/gst-*,helpers/gst}
+    find "$root/usr/lib64" -maxdepth 1 -name 'libgst*' \
+        ! -name 'libgstallocators-*' ! -name 'libgstapp-*' ! -name 'libgstbase-*' \
+        ! -name 'libgstreamer-*' ! -name 'libgstvideo-*' -delete
+
     # Don't add accounts to the host for daemons that aren't shipped.
-    rm -- "$root"/usr/lib/sysusers.d/unbound.conf "$root"/usr/lib/tmpfiles.d/unbound-libs.conf
+    rm -- "$root"/usr/lib/sysusers.d/{unbound,pcscd-sysusers}.conf "$root"/usr/lib/tmpfiles.d/unbound-libs.conf
     rm -f -- "$root"/usr/lib/sysusers.d/qatlib.conf
 
 [private]
@@ -40,13 +87,14 @@ check-package root:
     set -euo pipefail
     root=$1
     units="$root/usr/lib/systemd/system"
-    for command in virsh virt-install virtqemud virtnetworkd virtstoraged qemu-img swtpm_setup; do
+    for command in virsh virt-install virtqemud virtnetworkd virtstoraged libvirt-dbus qemu-img swtpm_setup; do
         test -x "$root/usr/bin/$command" || { printf 'Missing %s\n' "$command" >&2; exit 1; }
     done
     just check-file "$root/usr/libexec/qemu-bridge-helper" 0:0:4755
     just check-file "$root/usr/share/factory/etc/libvirt/qemu/networks/default.xml" 0:0:600
     just check-link "$root/usr/share/factory/etc/libvirt/qemu/networks/autostart/default.xml" ../default.xml
     just check-file "$root/usr/lib/tmpfiles.d/libvirt-sysext.conf" 0:0:644
+    just check-file "$units/virtnetworkd.service.d/10-firewalld.conf" 0:0:644
     grep -Fxq 'Upholds=libvirt-sysext.target' "$units/multi-user.target.d/10-libvirt.conf"
     # A missing unit in Wants= is ignored at boot, so catch it here.
     sed -n 's/^Wants=//p' "$units/libvirt-sysext.target" | tr ' ' '\n' | while read -r unit; do
@@ -69,9 +117,23 @@ check-runtime rootfs base:
         virsh --version
         virt-install --version
         swtpm_setup --version
-        /usr/bin/qemu-system-"$(uname -m)" --version
-        # libvirt loads most of its code as plugins.
-        for file in /usr/bin/virt{qemu,network,storage,log}d /usr/lib64/libvirt/*/*.so; do
+        qemu=/usr/bin/qemu-system-$(uname -m)
+        "$qemu" --version
+        # QEMU exits with 0 for a device it does not have, so check its output.
+        devices="virtio-gpu-pci usb-host usb-redir ccid-card-passthru"
+        if [[ $(uname -m) == x86_64 ]]; then
+            devices+=" qxl virtio-vga"
+        fi
+        for device in $devices; do
+            "$qemu" -machine none -device "$device,help" |
+                grep "^$device options" || { printf "QEMU has no %s\n" "$device" >&2; exit 1; }
+        done
+        # Listing the audio drivers loads SPICE.
+        "$qemu" -machine none -audiodev help |
+            grep -x spice || { printf "QEMU has no SPICE\n" >&2; exit 1; }
+        # QEMU and libvirt load most of their code as plugins.
+        for file in /usr/bin/{virt*d,libvirt-dbus} /usr/libexec/virtiofsd \
+            /usr/lib64/{qemu,libvirt/*}/*.so; do
             if ! libraries=$(ldd "$file" 2>&1) || [[ $libraries == *"not found"* ]]; then
                 printf "%s: %s\n" "$file" "$libraries" >&2
                 exit 1

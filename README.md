@@ -92,7 +92,8 @@ sudo rm /var/lib/extensions/debug.raw /var/lib/extensions.d/debug-*.raw
 
 ## Build and install locally
 
-On Fedora, install `just`, `podman`, `rpm`, `cpio`, `curl`, and `erofs-utils`.
+On Fedora, install `just`, `podman`, `rpm`, `cpio`, `curl`, `binutils` and
+`erofs-utils`.
 Build with rootful Podman, or use `podman unshare` with rootless Podman so
 ownership changes and EROFS creation run in the same namespace.
 
@@ -174,7 +175,9 @@ other bOS images select, and `netcat` is installed beside it. The extension
 starts nothing: Fedora's `iperf3` ships no service, and a preset keeps
 `iperf3.service` off if one appears. Run `iperf3 -s` when you want a server.
 
-`libvirt` adds QEMU/KVM, `virsh` and `virt-install`. It requires nano's sysext
+`libvirt` runs the virtual machines that `ucore-hci` runs, apart from
+[what it leaves out](#what-libvirt-leaves-out). It adds QEMU/KVM, `virsh`,
+`virt-install` and Cockpit's "Virtual machines" page, and requires nano's sysext
 level. Enable the feature and reboot; `virsh -c qemu:///system` then works, with
 a `default` NAT network. Members of the `libvirt` group can use it without
 `sudo`. That amounts to root on the host, so add only trusted administrators.
@@ -183,6 +186,10 @@ a `default` NAT network. Members of the `libvirt` group can use it without
   Disabling the extension keeps both.
 - libvirt runs on its built-in defaults. To change them, copy a template from
   `/usr/share/factory/etc/libvirt/` to `/etc/libvirt/` and edit it.
+- `virt-install` gives new guests a SPICE console, as on `ucore-hci`. Cockpit
+  shows only VNC and serial consoles. Guests made in Cockpit use VNC. For
+  others, Cockpit offers to replace SPICE, or you can use a viewer such as
+  `virt-viewer` on your own computer.
 - New UEFI guests from `virt-install` get a virtual TPM 2.0, which Windows 11
   needs. This takes a nano image that includes `swtpm`: check with
   `rpm -q swtpm-selinux`. On an older nano, guests are created without a TPM.
@@ -190,7 +197,64 @@ a `default` NAT network. Members of the `libvirt` group can use it without
   because a guest that encrypts its disk may need it to boot.
 - If the host is already on `192.168.122.0/24`, the `default` network will not
   start. Pick another subnet with `sudo virsh net-edit default`.
-- A host reboot cuts off running guests, as Fedora does by default.
+
+A host reboot cuts off running guests, as on `ucore-hci`. Guests set to autostart
+come back, but lose anything they had not yet written to disk. To shut guests
+down cleanly first, run:
+
+```sh
+printf 'ON_SHUTDOWN=shutdown\n' | sudo tee /etc/sysconfig/libvirt-guests
+sudo systemctl add-wants libvirt-sysext.target libvirt-guests.service
+sudo systemctl start libvirt-guests.service
+```
+
+Use `add-wants` as shown. After `systemctl enable`, the service would not start
+at boot, because systemd plans the boot before it sees the extension.
+
+### What `libvirt` leaves out
+
+These would more than double the size of the image or have little use on a
+server. Guests and pools that need them stay defined but do not start.
+
+| Left out | What you see |
+| --- | --- |
+| 3D graphics (`accel3d`, SPICE `gl`, `egl-headless`) | `lacks any suitable 'virtio' video device frontend`, `No DRM render nodes available` or `Display 'egl-headless' is not available` |
+| Guest windows on the host (`sdl`) | `Display 'sdl' is not available` |
+| Ceph disks and pools | `Unknown driver 'rbd'`, `missing backend for pool type 9 (rbd)` |
+| Gluster pools | `missing backend for pool type 11 (gluster)` |
+| Guest sound played on the host (`<audio type='alsa'>`, `pulseaudio` and others) | QEMU crashes: `process exited while connecting to monitor` or `QEMU unexpectedly closed the monitor` |
+| The single `libvirtd` daemon | `libvirtd.service` does not exist. The separate daemons, such as `virtqemud`, do its work. |
+
+On aarch64, QEMU also has no QXL graphics, no VGA-compatible virtio graphics
+(`virtio-vga`) and no VMware graphics (`vmvga`). New guests get plain virtio
+graphics with a SPICE console. `virsh` refuses the others with messages such as
+`does not support video model 'qxl'`.
+
+For graphics, remove `accel3d` and `gl` with `sudo virsh edit <guest>`. For
+sound, use `<audio id='1' type='spice'/>` or `type='none'`. Guests on Ceph need
+`ucore-hci`.
+
+### Move from `ucore-hci` to nano
+
+Guests, networks, storage pools, secrets and TPM state stay on the host. The
+switch does turn off autostart for the `default` network, and guests that use it
+then fail to start. Prevent that on `ucore-hci`, before you switch:
+
+```sh
+sudo virsh net-autostart default --disable
+sudo virsh net-autostart default
+```
+
+Shut your guests down, switch to nano and reboot. Then enable the `libvirt`
+feature and reboot again. If you already switched, run this on nano instead, and
+then start your guests:
+
+```sh
+sudo virsh net-autostart default
+sudo virsh net-start default
+```
+
+### Remove `libvirt`
 
 To remove the extension, disable its feature, delete its link and image, and
 reboot. `disable` alone leaves it active, even after a reboot. libvirt and your
